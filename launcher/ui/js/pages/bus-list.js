@@ -5,6 +5,7 @@ import { Icon } from '../icons.js';
 import { Search, Segmented, Empty, Spinner, Notice, Field, Select, Input, Button, Tag } from '../ui.js';
 import { choose, curBus, busFile, serverBuses, noServerBus } from '../data.js';
 import { families, toggleFavourite } from './bus-picker.js';
+import { PaintThisBus } from './livery-studio.js';
 
 const favKey = (file) => file.replace(/\\/g, '/').toLowerCase();
 
@@ -171,6 +172,7 @@ export function BusOptions() {
         <span class="muted small num count">${at + 1} / ${paints.length}</span>
       </div>
     </${Field}>
+    <div class="row"><${PaintThisBus} /></div>
     ${v.missing_packs?.length > 0 && html`<${Notice} kind="warn">${t('Parts of this bus come from packs that are not installed: {packs}', { packs: v.missing_packs.join(', ') })}</${Notice}>`}
     <button type="button" class="disclose" aria-expanded=${more} onClick=${flip}>
       <${Icon} name=${more ? 'down' : 'right'} size=${18} /><span>${t('Vehicle settings & details')}</span>

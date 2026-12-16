@@ -12,6 +12,7 @@ import { DayStep } from './drive-day.js';
 import { DutyStep, Roadbook } from './drive-duty.js';
 import { StartBar, BusStage } from './drive-classic.js';
 import { hms, tripAt, TimeInput, DateInput, localNow } from './drive.js';
+import { PaintThisBus } from './livery-studio.js';
 
 export function LayoutDrive({ layout }) {
   const s = useStore();
@@ -94,6 +95,7 @@ function BusThumb({ compact }) {
   const at = Math.max(0, paints.findIndex(([p]) => p === c.paint));
   const step = (d) => choose({ paint: paints[(at + d + paints.length) % paints.length][0] });
   const buttons = html`<${Button} small icon="bus" label=${compact ? undefined : 'Change bus'} title="Change bus" onClick=${() => setPick(true)} disabled=${!s.vehicles.length} />
+    <${PaintThisBus} small />
     ${v && html`<${Button} small icon="sliders" title="Vehicle settings & details" onClick=${() => setMore(true)} />`}`;
   return html`<div class="bus-thumb">
     <div class="bt-view">${v && !pick ? html`<${BusPreview} class="stage" look=${look(v, c)} />` : html`<div class="stage-empty"><${Icon} name="bus" size=${32} /></div>`}${compact && v && html`<div class="bt-tools">${buttons}</div>`}</div>
