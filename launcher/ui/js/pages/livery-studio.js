@@ -43,7 +43,7 @@ export function LiveryStudioPage() {
     </header>
     <div class="studio-layout">
       <div class="studio-canvas">
-        <${BusPreview} class="studio-viewer" look=${look} />
+        <${BusPreview} class="studio-viewer" look=${look} realtime />
       </div>
       <aside class="studio-panel">
         <div class="studio-panel-heading">

@@ -4,7 +4,8 @@
 //
 // One request a picture, and the drag and the wheel ride along with it, so a turn costs one
 // round trip. Nothing is asked while nothing moves or the window is hidden; moving
-// pictures are capped at 30 per second to leave room for the launcher's interface.
+// pictures are capped at 30 per second to leave room for the launcher's interface. The
+// dedicated studio can opt into a 60 fps, lower-resolution interaction mode.
 
 import { html, useEffect, useRef, useState } from '../vendor/preact-htm.js';
 import { call, on } from './api.js';
@@ -22,7 +23,7 @@ async function frame(args) {
 
 const VIEWS = [['outside', 'Outside view', 'bus'], ['passenger', 'Passenger view', 'users'], ['driver', "Driver's view", 'person']];
 
-export function BusPreview({ look, class: cls = '' }) {
+export function BusPreview({ look, class: cls = '', realtime = false }) {
   const host = useRef();
   const canvas = useRef();
   const [state, setState] = useState('loading');
@@ -42,9 +43,10 @@ export function BusPreview({ look, class: cls = '' }) {
     const st = r.current;
     st.alive = true;
     let lastFrame = 0;
+    const interval = 1000 / (realtime ? 60 : 30);
     const paced = () => new Promise((res) => {
-      const step = (t) => (t - lastFrame >= 1000 / 30 - 4 ? res() : requestAnimationFrame(step));
-      if (performance.now() - lastFrame >= 1000 / 30) res();
+      const step = (t) => (t - lastFrame >= interval - 2 ? res() : requestAnimationFrame(step));
+      if (performance.now() - lastFrame >= interval) res();
       else requestAnimationFrame(step);
     });
     (async () => {
@@ -57,12 +59,17 @@ export function BusPreview({ look, class: cls = '' }) {
         if (!st.alive) break;
         lastFrame = performance.now();
         const el = host.current;
-        // (full size while it turns too: a smaller picture stretched over the view is blurred)
-        const k = Math.min(window.devicePixelRatio || 1, 2);
-        const w = Math.round((el?.clientWidth || 640) * k);
-        const h = Math.round((el?.clientHeight || 360) * k);
+        const width = el?.clientWidth || 640;
+        const height = el?.clientHeight || 360;
+        const dpr = window.devicePixelRatio || 1;
+        const k = realtime
+          ? Math.min(1, 1600 / width, 1000 / height)
+          : Math.min(dpr, 2);
+        const w = Math.max(64, Math.round(width * k));
+        const h = Math.max(64, Math.round(height * k));
         const soft = st.dragging || st.easing;
-        const args = { w, h, force: st.force, dx: st.dx, dy: st.dy, zoom: st.zoom, quality: soft ? 70 : 90, view: st.view };
+        const quality = realtime ? (soft ? 50 : 85) : (soft ? 70 : 90);
+        const args = { w, h, force: st.force, dx: st.dx, dy: st.dy, zoom: st.zoom, quality, view: st.view };
         st.view = null;
         st.dx = st.dy = 0;
         st.zoom = 1;
@@ -85,8 +92,10 @@ export function BusPreview({ look, class: cls = '' }) {
             }
           }
           if (!st.alive) break;
-          setViews(`${head.view || 'outside'}|${(head.views || []).join(',')}`);
-          setState(head.failed || head.ok === false ? 'failed' : head.picture ? (head.busy ? 'switching' : 'ok') : 'loading');
+          const nextViews = `${head.view || 'outside'}|${(head.views || []).join(',')}`;
+          setViews((old) => old === nextViews ? old : nextViews);
+          const nextState = head.failed || head.ok === false ? 'failed' : head.picture ? (head.busy ? 'switching' : 'ok') : 'loading';
+          setState((old) => old === nextState ? old : nextState);
           st.easing = !!head.moving;
           more = head.ok !== false && !head.failed && (head.busy || head.moving || !head.picture);
           if (!more && soft && !st.dragging) st.force = true;
