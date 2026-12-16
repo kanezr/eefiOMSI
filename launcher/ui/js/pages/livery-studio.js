@@ -98,7 +98,10 @@ export function LiveryStudioPage() {
     const update = livePending.current;
     livePending.current = null;
     liveRunning.current = true;
-    liveInFlight.current = liveInFlight.current.then(() => call('livery_action', { action: 'preview_layer', data: update }))
+    liveInFlight.current = liveInFlight.current.then(async () => {
+      await call('livery_action', { action: 'preview_layer', data: update });
+      setRefresh((value) => value + 1);
+    })
       .catch((reason) => setError(reason?.message || String(reason)))
       .finally(() => {
         liveRunning.current = false;
