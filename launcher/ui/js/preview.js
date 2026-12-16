@@ -28,7 +28,7 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
   const canvas = useRef();
   const [state, setState] = useState('loading');
   // what the loop sends next: the drag and zoom gathered since the last picture
-  const r = useRef({ alive: true, force: true, dx: 0, dy: 0, zoom: 1, view: null, dragging: false, easing: false, wake: null });
+  const r = useRef({ alive: true, force: true, dx: 0, dy: 0, zoom: 1, view: null, dragging: false, easing: false, painting: false, wake: null });
   const [views, setViews] = useState('outside|');
   const liveryTargets = useRef('');
   const studioReady = useRef(false);
@@ -68,12 +68,12 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         const width = el?.clientWidth || 640;
         const height = el?.clientHeight || 360;
         const dpr = window.devicePixelRatio || 1;
+        const soft = st.dragging || st.easing || st.painting;
         const k = realtime
-          ? Math.min(1, 1600 / width, 1000 / height)
+          ? Math.min(1, (soft ? 800 : 1600) / width, (soft ? 500 : 1000) / height)
           : Math.min(dpr, 2);
         const w = Math.max(64, Math.round(width * k));
         const h = Math.max(64, Math.round(height * k));
-        const soft = st.dragging || st.easing;
         const quality = realtime ? (soft ? 50 : 85) : (soft ? 70 : 90);
         const args = { w, h, force: st.force, dx: st.dx, dy: st.dy, zoom: st.zoom, quality, view: st.view };
         st.view = null;
@@ -118,6 +118,7 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
           const nextState = head.failed || head.ok === false ? 'failed' : head.picture ? (head.busy ? 'switching' : 'ok') : 'loading';
           setState((old) => old === nextState ? old : nextState);
           st.easing = !!head.moving;
+          st.painting = !!head.painting;
           more = head.ok !== false && !head.failed && (head.busy || head.moving || head.painting || !head.picture);
           if (!more && soft && !st.dragging) st.force = true;
         } catch {
@@ -179,6 +180,7 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         if (paintTool === 'brush' || paintTool === 'move') {
           const point = surfacePoint(e);
           surfacePoints.current = { points: [point], aspect: point.aspect };
+          r.current.dragging = true;
           e.currentTarget.setPointerCapture(e.pointerId);
           if (paintTool === 'brush') callbacks.current.onSurfaceStroke?.(surfacePoints.current.points, point.aspect, false);
           else callbacks.current.onSurfaceMove?.(point, false);
@@ -218,6 +220,8 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
           } else if (paintTool === 'move') {
             callbacks.current.onSurfaceMove?.(point, true);
           }
+          r.current.dragging = false;
+          wake(true);
           return;
         }
         last.current = null;

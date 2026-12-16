@@ -1354,15 +1354,18 @@ pub fn output_size(w: u32, h: u32) -> (u32, u32) {
     ((b - b % 4).max(4), (hh - hh % 4).max(4))
 }
 
-/// The size the studio paints at while editing: the output's, halved while it is larger than
-/// 1024 on its long side (at least 256).
+/// The size the studio paints at while editing: at most 512² texels.
+/// Export reads and paints the original texture at full resolution.
 pub fn edit_size(w: u32, h: u32) -> (u32, u32) {
-    let (mut w, mut h) = (w.max(1), h.max(1));
-    while w.max(h) > 1024 && w.min(h) >= 512 {
-        w /= 2;
-        h /= 2;
+    let (w, h) = (w.max(1), h.max(1));
+    let pixels = w as u64 * h as u64;
+    const EDIT_PIXELS: u64 = 512 * 512;
+    if pixels <= EDIT_PIXELS {
+        return (w, h);
     }
-    (w, h)
+    let scale = (EDIT_PIXELS as f64 / pixels as f64).sqrt();
+    let scaled = |size: u32| (((size as f64 * scale).round() as u32 + 2) / 4 * 4).max(4);
+    (scaled(w), scaled(h))
 }
 
 // --- colours ---------------------------------------------------------------------------------
@@ -1688,9 +1691,10 @@ mod tests {
         assert_eq!(output_size(4170, 2600), (4168, 2600));
         assert_eq!(output_size(8192, 4096), (4096, 2048));
         assert_eq!(output_size(2, 2), (4, 4));
-        assert_eq!(edit_size(4096, 2048), (1024, 512));
-        assert_eq!(edit_size(1024, 1024), (1024, 1024));
-        assert_eq!(edit_size(4096, 4096), (1024, 1024));
+        assert_eq!(edit_size(4096, 2048), (724, 364));
+        assert_eq!(edit_size(1024, 1024), (512, 512));
+        assert_eq!(edit_size(4096, 4096), (512, 512));
+        assert_eq!(edit_size(4096, 128), (2896, 92));
     }
 
     #[test]

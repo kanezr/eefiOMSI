@@ -261,7 +261,7 @@ impl Studio {
         }
         let first_target = targets.first().ok_or_else(|| "No paintable texture target could be created.".to_string())?;
         let density = omsi_livery::export::density_of(&geom, first_target.index, first_target.width, first_target.height);
-        let context = Context { pictures: pictures.clone(), mirror, density, max_px: 1024 };
+        let context = Context { pictures: pictures.clone(), mirror, density, max_px: 512 };
         let canvases = Arc::new(canvases);
         let worker = Worker::start(canvases.clone(), geom.dims.clone())?;
         let mut studio = Studio {

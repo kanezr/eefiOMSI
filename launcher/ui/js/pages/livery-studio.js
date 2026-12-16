@@ -18,6 +18,12 @@ function busLabel(bus) {
   return bus.name.slice(bus.manufacturer.length).replace(/^[\s\-–|:,/]+/, '') || bus.name;
 }
 
+function sampleSurfacePoints(points, limit) {
+  if (points.length <= limit) return points;
+  const stride = (points.length - 1) / (limit - 1);
+  return Array.from({ length: limit }, (_, index) => points[Math.round(index * stride)]);
+}
+
 const colourOf = (layer) => /^#[0-9a-f]{6}$/i.test(layer?.kleur || '') ? layer.kleur : '#c83c35';
 const kindOf = (layer) => ({
   zone: 'Colour fill',
@@ -364,7 +370,7 @@ export function LiveryStudioPage() {
     }
     const values = {
       id: layer.id,
-      screenPoints: points.map(({ x, y }) => ({ x, y })),
+      screenPoints: sampleSurfacePoints(points, finish ? 512 : 192).map(({ x, y }) => ({ x, y })),
       aspect,
       radiusCm: Number(brushRadius),
       hardness: 0.6,
