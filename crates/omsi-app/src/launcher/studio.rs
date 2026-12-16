@@ -10,6 +10,7 @@ use omsi_sim::{VehicleInstance, VehicleType};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{mpsc::Receiver, Arc},
 };
@@ -849,12 +850,16 @@ impl Studio {
     }
 
     fn queue(&mut self) -> Result<(), String> {
+        self.queue_with(None)
+    }
+
+    fn queue_with(&mut self, moving: Option<(usize, u64)>) -> Result<(), String> {
         self.sequence = self.sequence.wrapping_add(1);
         self.worker.send(paint::Job {
             seq: self.sequence,
             layers: self.project.layers.clone(),
             cx: self.context.clone(),
-            moving: None,
+            moving,
         })?;
         self.pending = true;
         Ok(())
@@ -863,7 +868,8 @@ impl Studio {
     fn preview_opacity(&mut self, data: &Value) -> Result<Value, String> {
         let id = string(data, "id")?;
         let opacity = number(data, "opacity", 1.0)?.clamp(0.0, 1.0);
-        let layer = self.project.layer(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+        let layer_index = self.project.index_of(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+        let layer = self.project.layers.get(layer_index).ok_or_else(|| "That layer no longer exists.".to_string())?;
         if layer.locked {
             return Err("Unlock this layer before editing it.".into());
         }
@@ -874,7 +880,9 @@ impl Studio {
             self.opacity_preview = Some(self.project.doc());
         }
         self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?.opacity = opacity;
-        self.queue()?;
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut key);
+        self.queue_with(Some((layer_index, key.finish())))?;
         Ok(json!({ "previewing": true }))
     }
 
