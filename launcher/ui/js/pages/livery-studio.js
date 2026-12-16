@@ -1,11 +1,10 @@
-import { html } from '../../vendor/preact-htm.js';
+import { html, useState } from '../../vendor/preact-htm.js';
 import { set, useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { Button, Input, Notice, Select } from '../ui.js';
 import { BusPreview } from '../preview.js';
 import { call } from '../api.js';
 import { choose, curBus } from '../data.js';
-import { useState } from '../vendor/preact-htm.js';
 
 export function PaintThisBus({ small = false }) {
   useStore();
