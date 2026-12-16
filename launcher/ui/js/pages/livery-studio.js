@@ -46,11 +46,13 @@ export function LiveryStudioPage() {
   const [brushRadius, setBrushRadius] = useState(8);
   const imageInput = useRef();
   const [refresh, setRefresh] = useState(0);
-  const [opacityDraft, setOpacityDraft] = useState(null);
-  const opacityInFlight = useRef(Promise.resolve());
-  const opacityRunning = useRef(false);
-  const opacityPending = useRef(null);
-  const opacityFrame = useRef(0);
+  const [liveDraft, setLiveDraft] = useState(null);
+  const [transformInput, setTransformInput] = useState(null);
+  const liveInFlight = useRef(Promise.resolve());
+  const liveRunning = useRef(false);
+  const liveFinishing = useRef(false);
+  const livePending = useRef(null);
+  const liveFrame = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exportMessage, setExportMessage] = useState('');
@@ -76,7 +78,7 @@ export function LiveryStudioPage() {
     setBusy(true);
     setError('');
     try {
-      await opacityInFlight.current;
+      await settleLivePreview();
       const next = await call('livery_action', { action: name, data });
       acceptState(next);
       if (['add_fill', 'add_stripe', 'add_text', 'add_shape', 'add_brush', 'add_image', 'pen_path'].includes(name)) setSelected(next.project.lagen?.at(-1)?.id || '');
@@ -90,41 +92,66 @@ export function LiveryStudioPage() {
     }
   };
 
-  const sendOpacityPreview = () => {
-    opacityFrame.current = 0;
-    if (opacityRunning.current || !opacityPending.current) return;
-    const update = opacityPending.current;
-    opacityPending.current = null;
-    opacityRunning.current = true;
-    opacityInFlight.current = call('livery_action', { action: 'preview_opacity', data: update })
+  const sendLivePreview = () => {
+    liveFrame.current = 0;
+    if (liveRunning.current || liveFinishing.current || !livePending.current) return;
+    const update = livePending.current;
+    livePending.current = null;
+    liveRunning.current = true;
+    liveInFlight.current = liveInFlight.current.then(() => call('livery_action', { action: 'preview_layer', data: update }))
       .catch((reason) => setError(reason?.message || String(reason)))
       .finally(() => {
-        opacityRunning.current = false;
-        if (opacityPending.current && !opacityFrame.current) opacityFrame.current = requestAnimationFrame(sendOpacityPreview);
+        liveRunning.current = false;
+        if (livePending.current && !liveFinishing.current && !liveFrame.current) liveFrame.current = requestAnimationFrame(sendLivePreview);
       });
   };
-  const queueOpacityPreview = (id, opacity) => {
-    setOpacityDraft(opacity);
-    opacityPending.current = { id, opacity };
-    if (opacityFrame.current || opacityRunning.current) return;
-    opacityFrame.current = requestAnimationFrame(() => {
-      sendOpacityPreview();
-    });
+  const queueLivePreview = (id, property, values) => {
+    setLiveDraft((previous) => ({
+      ...(previous?.id === id ? previous : {}),
+      id,
+      ...(property === 'transform' ? { transform: values } : values),
+    }));
+    livePending.current = { id, property, ...values };
+    if (liveFrame.current || liveRunning.current || liveFinishing.current) return;
+    liveFrame.current = requestAnimationFrame(sendLivePreview);
   };
-  const finishOpacityPreview = (id, opacity) => {
-    setOpacityDraft(opacity);
-    if (opacityFrame.current) cancelAnimationFrame(opacityFrame.current);
-    opacityFrame.current = 0;
-    opacityPending.current = null;
-    const request = opacityInFlight.current.then(async () => {
-      await call('livery_action', { action: 'preview_opacity', data: { id, opacity } });
-      const next = await call('livery_action', { action: 'commit_opacity' });
+  const finishLivePreview = (id, property, values) => {
+    setLiveDraft((previous) => ({
+      ...(previous?.id === id ? previous : {}),
+      id,
+      ...(property === 'transform' ? { transform: values } : values),
+    }));
+    if (liveFrame.current) cancelAnimationFrame(liveFrame.current);
+    liveFrame.current = 0;
+    livePending.current = null;
+    liveFinishing.current = true;
+    const request = liveInFlight.current.then(async () => {
+      await call('livery_action', { action: 'preview_layer', data: { id, property, ...values } });
+      const next = await call('livery_action', { action: 'commit_preview' });
       acceptState(next);
       setRefresh((value) => value + 1);
-      setOpacityDraft(null);
+      if (!livePending.current) setLiveDraft(null);
       setError('');
     });
-    opacityInFlight.current = request.catch((reason) => setError(reason?.message || String(reason)));
+    const settled = request
+      .catch((reason) => setError(reason?.message || String(reason)))
+      .finally(() => {
+        liveFinishing.current = false;
+        if (livePending.current && !liveFrame.current) liveFrame.current = requestAnimationFrame(sendLivePreview);
+      });
+    liveInFlight.current = settled;
+    return settled;
+  };
+  const settleLivePreview = async () => {
+    if (livePending.current) {
+      const { id, property, ...values } = livePending.current;
+      finishLivePreview(id, property, values);
+    }
+    await liveInFlight.current;
+    if (liveDraft) {
+      acceptState(await call('livery_action', { action: 'commit_preview' }));
+      setLiveDraft(null);
+    }
   };
 
   useEffect(() => {
@@ -177,11 +204,13 @@ export function LiveryStudioPage() {
   const project = studio?.project;
   const layers = project?.lagen || [];
   const layer = layers.find((item) => item.id === selected);
-  const opacity = opacityDraft ?? layer?.dekking ?? 1;
+  const layerDraft = liveDraft?.id === layer?.id ? liveDraft : null;
+  const opacity = layerDraft?.opacity ?? layer?.dekking ?? 1;
+  const layerColour = layerDraft?.colour ?? colourOf(layer);
   const paintLayer = layer && ['zone', 'strook', 'tekst', 'vorm', 'pad', 'penseel'].includes(layer.soort);
   const place = layer?.plaats;
   const centre = place?.midden || [0, 0, 0];
-  const transform = place && {
+  const baseTransform = place && {
     side: place.zijde || 'L',
     x: Number(centre[0] || 0),
     y: Number(centre[2] || 0),
@@ -190,11 +219,12 @@ export function LiveryStudioPage() {
     height: Number(place.hoogteM || place.breedteM || 1),
     rotation: Number(place.draai || 0),
   };
+  const transform = baseTransform && { ...baseTransform, ...(layerDraft?.transform || {}) };
   const save = async () => {
     setBusy(true);
     setError('');
     try {
-      await opacityInFlight.current;
+      await settleLivePreview();
       acceptState(await call('livery_save'));
     } catch (reason) {
       setError(reason?.message || String(reason));
@@ -207,7 +237,7 @@ export function LiveryStudioPage() {
     setError('');
     setExportMessage('');
     try {
-      await opacityInFlight.current;
+      await settleLivePreview();
       acceptState(await call('livery_export'));
     } catch (reason) {
       setError(reason?.message || String(reason));
@@ -215,9 +245,29 @@ export function LiveryStudioPage() {
       setBusy(false);
     }
   };
-  const setColour = (colour) => action('set_colour', { id: layer.id, colour });
+  const updateTransform = (key, raw) => {
+    if (!layer || !transform) return;
+    const values = { ...(transformInput?.id === layer.id ? transformInput.values : {}), [key]: raw };
+    setTransformInput({ id: layer.id, values });
+    if (!raw.trim() || !Number.isFinite(Number(raw))) return;
+    queueLivePreview(layer.id, 'transform', { ...transform, [key]: Number(raw) });
+  };
+  const finishTransform = (key, raw) => {
+    if (!layer || !transform) return;
+    if (!raw.trim() || !Number.isFinite(Number(raw))) {
+      const previous = liveDraft?.id === layer.id ? liveDraft.transform : null;
+      setTransformInput(null);
+      if (previous) {
+        finishLivePreview(layer.id, 'transform', previous).then(() => setError('Enter a valid number for the surface transform.'));
+      } else {
+        setError('Enter a valid number for the surface transform.');
+      }
+      return;
+    }
+    setTransformInput(null);
+    finishLivePreview(layer.id, 'transform', { ...transform, [key]: Number(raw) });
+  };
   const rename = (name) => action('rename_project', { name });
-  const setTransform = (key, value) => action('transform', { id: layer.id, ...transform, [key]: Number(value) });
   const activateTool = async (nextTool) => {
     if (nextTool === 'brush' && layer?.soort !== 'penseel') {
       const next = await action('add_brush', { colour: fillColor });
@@ -315,11 +365,12 @@ export function LiveryStudioPage() {
   };
 
   useEffect(() => {
-    setTextDraft(layer?.tekst || 'Your text');
+    setTextDraft(layer?.tekst ?? 'Your text');
   }, [selected, layer?.tekst]);
   useEffect(() => {
-    setOpacityDraft(null);
-  }, [selected, layer?.dekking]);
+    setLiveDraft(null);
+    setTransformInput(null);
+  }, [selected]);
 
   return html`<section class="livery-studio">
     <header class="studio-header">
@@ -434,14 +485,18 @@ export function LiveryStudioPage() {
           </div>
           ${paintLayer && html`<label class="studio-colour-field">
             <span>${t('Layer colour')}</span>
-            <input type="color" value=${colourOf(layer)} disabled=${busy || layer.vergrendeld} onChange=${(event) => setColour(event.currentTarget.value)} />
+            <input type="color" value=${layerColour} disabled=${busy || layer.vergrendeld} onInput=${(event) => queueLivePreview(layer.id, 'colour', { colour: event.currentTarget.value })} onChange=${(event) => finishLivePreview(layer.id, 'colour', { colour: event.currentTarget.value })} />
           </label>`}
           <label class="field">
             <span>${t('Opacity')}</span>
-            <input class="studio-opacity" type="range" min="0" max="1" step="0.01" value=${opacity} disabled=${busy || layer.vergrendeld} onInput=${(event) => queueOpacityPreview(layer.id, Number(event.currentTarget.value))} onChange=${(event) => finishOpacityPreview(layer.id, Number(event.currentTarget.value))} />
+            <input class="studio-opacity" type="range" min="0" max="1" step="0.01" value=${opacity} disabled=${busy || layer.vergrendeld} onInput=${(event) => queueLivePreview(layer.id, 'opacity', { opacity: Number(event.currentTarget.value) })} onChange=${(event) => finishLivePreview(layer.id, 'opacity', { opacity: Number(event.currentTarget.value) })} />
           </label>
           ${layer.soort === 'tekst' && html`<div class="studio-type-controls">
-            <label class="field"><span>${t('Text')}</span><${Input} value=${textDraft} onInput=${setTextDraft} onBlur=${() => textDraft !== layer.tekst && action('set_text', { id: layer.id, text: textDraft })} /></label>
+            <label class="field"><span>${t('Text')}</span><${Input} maxLength=${256} value=${textDraft} onInput=${(value) => {
+              const text = value.slice(0, 256);
+              setTextDraft(text);
+              queueLivePreview(layer.id, 'text', { text });
+            }} onBlur=${() => textDraft !== layer.tekst && finishLivePreview(layer.id, 'text', { text: textDraft })} /></label>
             <label class="field"><span>${t('Font')}</span><${Select} raw value=${layer.lettertype || 'Hanken Grotesk'} options=${(studio?.fonts || []).map((font) => [font, font])} onChange=${(font) => action('set_font', { id: layer.id, font })} /></label>
           </div>`}
           ${layer.soort === 'vorm' && html`<label class="field">
@@ -462,7 +517,7 @@ export function LiveryStudioPage() {
             <div class="studio-transform-grid">
               ${[['x', 'X (m)'], ['y', 'Forward (m)'], ['z', 'Height (m)'], ['width', 'Width (m)'], ['height', 'Height (m)'], ['rotation', 'Rotation (°)']].map(([key, label]) => html`<label class="field">
                 <span>${t(label)}</span>
-                <${Input} type="number" step=${key === 'rotation' ? 1 : 0.05} value=${transform[key]} onInput=${() => {}} onBlur=${(event) => setTransform(key, event.currentTarget.value)} disabled=${busy || layer.vergrendeld} />
+                <${Input} type="number" step=${key === 'rotation' ? 1 : 0.05} value=${transformInput?.id === layer.id ? transformInput.values[key] ?? transform[key] : transform[key]} onInput=${(value) => updateTransform(key, value)} onBlur=${(event) => finishTransform(key, event.currentTarget.value)} disabled=${busy || layer.vergrendeld} />
               </label>`)}
             </div>
           </div>`}

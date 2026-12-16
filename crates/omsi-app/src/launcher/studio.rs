@@ -52,7 +52,8 @@ pub(crate) struct Studio {
     project: Project,
     recovered: bool,
     history: History<Doc>,
-    opacity_preview: Option<Doc>,
+    live_preview: Option<Doc>,
+    live_preview_since: Option<u64>,
     geom: Arc<BusGeom>,
     outside: Arc<Outside>,
     canvases: Arc<Vec<Canvas>>,
@@ -252,7 +253,8 @@ impl Studio {
             project,
             recovered,
             history: History::default(),
-            opacity_preview: None,
+            live_preview: None,
+            live_preview_since: None,
             geom,
             outside,
             canvases,
@@ -321,16 +323,16 @@ impl Studio {
         action: &str,
         data: &Value,
     ) -> Result<Value, String> {
-        if action == "preview_opacity" {
-            return self.preview_opacity(data);
+        if action == "preview_layer" {
+            return self.preview_layer(data);
         }
-        if action == "commit_opacity" {
-            self.finish_opacity_preview()?;
+        if action == "commit_preview" {
+            self.finish_live_preview()?;
             self.recovered = false;
             let _ = (renderer, scene);
             return Ok(self.state());
         }
-        self.finish_opacity_preview()?;
+        self.finish_live_preview()?;
         let before = self.project.doc();
         match action {
             "undo" => {
@@ -363,7 +365,7 @@ impl Studio {
             "add_text" => {
                 self.require_layer_capacity()?;
                 let text = string(data, "text")?.trim();
-                if text.is_empty() || text.chars().count() > 256 {
+                if text.chars().count() > 256 {
                     return Err("Text layers must contain 1 to 256 characters.".into());
                 }
                 let font = data.get("font").and_then(Value::as_str).unwrap_or(omsi_livery::shapes::DEFAULT_FONT);
@@ -696,14 +698,14 @@ impl Studio {
     }
 
     pub(crate) fn save(&mut self) -> Result<Value, String> {
-        self.finish_opacity_preview()?;
+        self.finish_live_preview()?;
         self.persist()?;
         self.recovered = false;
         Ok(self.state())
     }
 
     pub(crate) fn start_export(&mut self) -> Result<Value, String> {
-        self.finish_opacity_preview()?;
+        self.finish_live_preview()?;
         if self.export.as_ref().is_some_and(|task| !task.finished) {
             return Err("A livery export is already running.".into());
         }
@@ -811,10 +813,14 @@ impl Studio {
         loop {
             match self.worker.rx.try_recv() {
                 Ok(done) => {
-                    if done.seq != self.sequence {
+                    let current = done.seq == self.sequence;
+                    let active_preview = self.live_preview_since.is_some_and(|start| done.seq >= start);
+                    if !current && !active_preview {
                         continue;
                     }
-                    self.pending = false;
+                    if current {
+                        self.pending = false;
+                    }
                     for (i, rgba) in done.pictures.into_iter().enumerate() {
                         let Some(target) = self.targets.get_mut(i) else {
                             continue;
@@ -865,31 +871,92 @@ impl Studio {
         Ok(())
     }
 
-    fn preview_opacity(&mut self, data: &Value) -> Result<Value, String> {
+    fn preview_layer(&mut self, data: &Value) -> Result<Value, String> {
         let id = string(data, "id")?;
-        let opacity = number(data, "opacity", 1.0)?.clamp(0.0, 1.0);
+        let property = string(data, "property")?;
         let layer_index = self.project.index_of(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
-        let layer = self.project.layers.get(layer_index).ok_or_else(|| "That layer no longer exists.".to_string())?;
-        if layer.locked {
-            return Err("Unlock this layer before editing it.".into());
-        }
-        if layer.opacity == opacity {
+        let starting = self.live_preview.is_none();
+        let before = starting.then(|| self.project.doc());
+        let changed = {
+            let layer = self.project.layers.get_mut(layer_index).ok_or_else(|| "That layer no longer exists.".to_string())?;
+            if layer.locked {
+                return Err("Unlock this layer before editing it.".into());
+            }
+            match property {
+                "opacity" => {
+                    let opacity = number(data, "opacity", 1.0)?.clamp(0.0, 1.0);
+                    let changed = layer.opacity != opacity;
+                    layer.opacity = opacity;
+                    changed
+                }
+                "colour" => {
+                    let colour = validated_colour(data)?;
+                    if layer.kind.colour().is_none() {
+                        return Err("This layer does not have an editable colour.".into());
+                    }
+                    let changed = layer.kind.colour() != Some(colour.as_str());
+                    layer.kind.set_colour(colour);
+                    changed
+                }
+                "text" => {
+                    let text = string(data, "text")?.trim();
+                    if text.chars().count() > 256 {
+                        return Err("Text layers may contain at most 256 characters.".into());
+                    }
+                    let Kind::Text { text: current, .. } = &mut layer.kind else {
+                        return Err("Select a text layer to edit its text.".into());
+                    };
+                    let changed = current != text;
+                    *current = text.to_string();
+                    changed
+                }
+                "transform" => {
+                    let side = side(data)?;
+                    let x = number(data, "x", 0.0)?;
+                    let y = number(data, "y", 0.0)?;
+                    let z = number(data, "z", 0.0)?;
+                    let width = number(data, "width", 1.0)?.clamp(0.02, 20.0);
+                    let height = number(data, "height", width)?.clamp(0.02, 20.0);
+                    let rotation = number(data, "rotation", 0.0)?.rem_euclid(360.0);
+                    let place = layer.kind.place_mut().ok_or_else(|| "This layer has no surface transform.".to_string())?;
+                    let centre = Vec3::new(x, y, z);
+                    let changed = place.side != side
+                        || place.centre != centre
+                        || place.width_m != width
+                        || place.height_m != Some(height)
+                        || place.rotation != rotation;
+                    place.side = side;
+                    place.centre = centre;
+                    place.width_m = width;
+                    place.height_m = Some(height);
+                    place.keep_ratio = false;
+                    place.rotation = rotation;
+                    changed
+                }
+                _ => return Err(format!("Unknown live layer property: {property}")),
+            }
+        };
+        if !changed {
             return Ok(json!({ "previewing": false }));
         }
-        if self.opacity_preview.is_none() {
-            self.opacity_preview = Some(self.project.doc());
+        if let Some(before) = before {
+            self.live_preview = Some(before);
         }
-        self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?.opacity = opacity;
         let mut key = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut key);
         self.queue_with(Some((layer_index, key.finish())))?;
+        if starting {
+            self.live_preview_since = Some(self.sequence);
+        }
         Ok(json!({ "previewing": true }))
     }
 
-    fn finish_opacity_preview(&mut self) -> Result<(), String> {
-        let Some(before) = self.opacity_preview.take() else {
+    fn finish_live_preview(&mut self) -> Result<(), String> {
+        let Some(before) = self.live_preview.take() else {
+            self.live_preview_since = None;
             return Ok(());
         };
+        self.live_preview_since = None;
         let after = self.project.doc();
         if before != after {
             self.history.commit(before, &after);
