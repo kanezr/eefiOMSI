@@ -46,6 +46,11 @@ export function LiveryStudioPage() {
   const [brushRadius, setBrushRadius] = useState(8);
   const imageInput = useRef();
   const [refresh, setRefresh] = useState(0);
+  const [opacityDraft, setOpacityDraft] = useState(null);
+  const opacityInFlight = useRef(Promise.resolve());
+  const opacityRunning = useRef(false);
+  const opacityPending = useRef(null);
+  const opacityFrame = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exportMessage, setExportMessage] = useState('');
@@ -71,6 +76,7 @@ export function LiveryStudioPage() {
     setBusy(true);
     setError('');
     try {
+      await opacityInFlight.current;
       const next = await call('livery_action', { action: name, data });
       acceptState(next);
       if (['add_fill', 'add_stripe', 'add_text', 'add_shape', 'add_brush', 'add_image', 'pen_path'].includes(name)) setSelected(next.project.lagen?.at(-1)?.id || '');
@@ -82,6 +88,43 @@ export function LiveryStudioPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const sendOpacityPreview = () => {
+    opacityFrame.current = 0;
+    if (opacityRunning.current || !opacityPending.current) return;
+    const update = opacityPending.current;
+    opacityPending.current = null;
+    opacityRunning.current = true;
+    opacityInFlight.current = call('livery_action', { action: 'preview_opacity', data: update })
+      .catch((reason) => setError(reason?.message || String(reason)))
+      .finally(() => {
+        opacityRunning.current = false;
+        if (opacityPending.current && !opacityFrame.current) opacityFrame.current = requestAnimationFrame(sendOpacityPreview);
+      });
+  };
+  const queueOpacityPreview = (id, opacity) => {
+    setOpacityDraft(opacity);
+    opacityPending.current = { id, opacity };
+    if (opacityFrame.current || opacityRunning.current) return;
+    opacityFrame.current = requestAnimationFrame(() => {
+      sendOpacityPreview();
+    });
+  };
+  const finishOpacityPreview = (id, opacity) => {
+    setOpacityDraft(opacity);
+    if (opacityFrame.current) cancelAnimationFrame(opacityFrame.current);
+    opacityFrame.current = 0;
+    opacityPending.current = null;
+    const request = opacityInFlight.current.then(async () => {
+      await call('livery_action', { action: 'preview_opacity', data: { id, opacity } });
+      const next = await call('livery_action', { action: 'commit_opacity' });
+      acceptState(next);
+      setRefresh((value) => value + 1);
+      setOpacityDraft(null);
+      setError('');
+    });
+    opacityInFlight.current = request.catch((reason) => setError(reason?.message || String(reason)));
   };
 
   useEffect(() => {
@@ -134,6 +177,7 @@ export function LiveryStudioPage() {
   const project = studio?.project;
   const layers = project?.lagen || [];
   const layer = layers.find((item) => item.id === selected);
+  const opacity = opacityDraft ?? layer?.dekking ?? 1;
   const paintLayer = layer && ['zone', 'strook', 'tekst', 'vorm', 'pad', 'penseel'].includes(layer.soort);
   const place = layer?.plaats;
   const centre = place?.midden || [0, 0, 0];
@@ -150,6 +194,7 @@ export function LiveryStudioPage() {
     setBusy(true);
     setError('');
     try {
+      await opacityInFlight.current;
       acceptState(await call('livery_save'));
     } catch (reason) {
       setError(reason?.message || String(reason));
@@ -162,6 +207,7 @@ export function LiveryStudioPage() {
     setError('');
     setExportMessage('');
     try {
+      await opacityInFlight.current;
       acceptState(await call('livery_export'));
     } catch (reason) {
       setError(reason?.message || String(reason));
@@ -271,6 +317,9 @@ export function LiveryStudioPage() {
   useEffect(() => {
     setTextDraft(layer?.tekst || 'Your text');
   }, [selected, layer?.tekst]);
+  useEffect(() => {
+    setOpacityDraft(null);
+  }, [selected, layer?.dekking]);
 
   return html`<section class="livery-studio">
     <header class="studio-header">
@@ -389,7 +438,7 @@ export function LiveryStudioPage() {
           </label>`}
           <label class="field">
             <span>${t('Opacity')}</span>
-            <input class="studio-opacity" type="range" min="0" max="1" step="0.01" value=${layer.dekking ?? 1} disabled=${busy || layer.vergrendeld} onChange=${(event) => action('set_opacity', { id: layer.id, opacity: Number(event.currentTarget.value) })} />
+            <input class="studio-opacity" type="range" min="0" max="1" step="0.01" value=${opacity} disabled=${busy || layer.vergrendeld} onInput=${(event) => queueOpacityPreview(layer.id, Number(event.currentTarget.value))} onChange=${(event) => finishOpacityPreview(layer.id, Number(event.currentTarget.value))} />
           </label>
           ${layer.soort === 'tekst' && html`<div class="studio-type-controls">
             <label class="field"><span>${t('Text')}</span><${Input} value=${textDraft} onInput=${setTextDraft} onBlur=${() => textDraft !== layer.tekst && action('set_text', { id: layer.id, text: textDraft })} /></label>

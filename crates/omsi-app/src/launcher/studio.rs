@@ -51,6 +51,7 @@ pub(crate) struct Studio {
     project: Project,
     recovered: bool,
     history: History<Doc>,
+    opacity_preview: Option<Doc>,
     geom: Arc<BusGeom>,
     outside: Arc<Outside>,
     canvases: Arc<Vec<Canvas>>,
@@ -250,6 +251,7 @@ impl Studio {
             project,
             recovered,
             history: History::default(),
+            opacity_preview: None,
             geom,
             outside,
             canvases,
@@ -318,6 +320,16 @@ impl Studio {
         action: &str,
         data: &Value,
     ) -> Result<Value, String> {
+        if action == "preview_opacity" {
+            return self.preview_opacity(data);
+        }
+        if action == "commit_opacity" {
+            self.finish_opacity_preview()?;
+            self.recovered = false;
+            let _ = (renderer, scene);
+            return Ok(self.state());
+        }
+        self.finish_opacity_preview()?;
         let before = self.project.doc();
         match action {
             "undo" => {
@@ -683,12 +695,14 @@ impl Studio {
     }
 
     pub(crate) fn save(&mut self) -> Result<Value, String> {
+        self.finish_opacity_preview()?;
         self.persist()?;
         self.recovered = false;
         Ok(self.state())
     }
 
     pub(crate) fn start_export(&mut self) -> Result<Value, String> {
+        self.finish_opacity_preview()?;
         if self.export.as_ref().is_some_and(|task| !task.finished) {
             return Err("A livery export is already running.".into());
         }
@@ -843,6 +857,36 @@ impl Studio {
             moving: None,
         })?;
         self.pending = true;
+        Ok(())
+    }
+
+    fn preview_opacity(&mut self, data: &Value) -> Result<Value, String> {
+        let id = string(data, "id")?;
+        let opacity = number(data, "opacity", 1.0)?.clamp(0.0, 1.0);
+        let layer = self.project.layer(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+        if layer.locked {
+            return Err("Unlock this layer before editing it.".into());
+        }
+        if layer.opacity == opacity {
+            return Ok(json!({ "previewing": false }));
+        }
+        if self.opacity_preview.is_none() {
+            self.opacity_preview = Some(self.project.doc());
+        }
+        self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?.opacity = opacity;
+        self.queue()?;
+        Ok(json!({ "previewing": true }))
+    }
+
+    fn finish_opacity_preview(&mut self) -> Result<(), String> {
+        let Some(before) = self.opacity_preview.take() else {
+            return Ok(());
+        };
+        let after = self.project.doc();
+        if before != after {
+            self.history.commit(before, &after);
+            self.persist()?;
+        }
         Ok(())
     }
 
