@@ -91,7 +91,7 @@ zstd = { version = "0.13", default-features = false }
 ab_glyph = "0.2"
 rfd = "0.15"
 libc = "0.2"
-windows = "0.62"
+windows = "0.101"
 winresource = "0.1"
 
 [profile.release]
