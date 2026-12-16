@@ -720,6 +720,11 @@ table.table { width: 100%; border-collapse: collapse; }
 .studio-layout { display: grid; grid-template-columns: minmax(190px, 22%) minmax(0, 1fr) minmax(240px, 26%); gap: 14px; min-height: 0; }
 .studio-canvas { position: relative; min-width: 0; min-height: 320px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius); background: #191919; }
 .viewer.studio-viewer { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; background: #191919; }
+.studio-toolbar { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; align-items: center; gap: 5px; max-width: calc(100% - 24px); overflow-x: auto; padding: 5px; border: 1px solid rgba(255,255,255,.12); border-radius: var(--radius-sm); background: rgba(14,14,14,.78); }
+.studio-toolbar .btn { flex: none; }
+.studio-brush-size { display: inline-flex; align-items: center; gap: 5px; color: #eee; font-size: 11px; }
+.studio-brush-size input { width: 52px; height: 28px; padding: 3px 5px; border: 1px solid #555; border-radius: 4px; background: #222; color: #fff; }
+.studio-draw-hint { position: absolute; z-index: 4; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 6px 10px; border-radius: 5px; background: rgba(14,14,14,.78); color: #eee; font-size: 12px; pointer-events: none; white-space: nowrap; }
 .studio-panel { display: flex; flex-direction: column; gap: 14px; padding: 14px; min-width: 0; min-height: 0; overflow: hidden auto; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); }
 .studio-panel-heading { display: flex; flex-direction: column; gap: 3px; }
 .studio-panel-heading h2 { font-size: 16px; }
@@ -744,6 +749,11 @@ table.table { width: 100%; border-collapse: collapse; }
 .studio-selected-layer { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line-strong); }
 .studio-selected-heading { display: grid; gap: 4px; }
 .studio-selected-heading b { overflow-wrap: anywhere; }
+.studio-type-controls, .studio-transform { display: grid; gap: 10px; }
+.studio-transform { padding-top: 10px; border-top: 1px solid var(--line-strong); }
+.studio-transform-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.studio-transform-grid .field { min-width: 0; }
+.studio-opacity { width: 100%; accent-color: var(--accent); }
 .studio-toggle { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12px; }
 .studio-toggle input { accent-color: var(--accent); }
 .studio-colour-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-2); font-size: 12px; }

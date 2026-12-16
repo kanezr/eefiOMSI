@@ -1,9 +1,9 @@
-import { html, useEffect, useState } from '../../vendor/preact-htm.js';
+import { html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import { set, useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { Button, Input, Notice, Select } from '../ui.js';
 import { BusPreview } from '../preview.js';
-import { call } from '../api.js';
+import { call, onPhone } from '../api.js';
 import { choose, curBus } from '../data.js';
 
 export function PaintThisBus({ small = false }) {
@@ -35,6 +35,16 @@ export function LiveryStudioPage() {
   const [studio, setStudio] = useState(null);
   const [selected, setSelected] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [tool, setTool] = useState('select');
+  const [penPoints, setPenPoints] = useState([]);
+  const [side, setSide] = useState('L');
+  const [fillColor, setFillColor] = useState('#c83c35');
+  const [stripeColor, setStripeColor] = useState('#f4c542');
+  const [stripeTemplate, setStripeTemplate] = useState('onderband');
+  const [textDraft, setTextDraft] = useState('Your text');
+  const [shapeChoice, setShapeChoice] = useState('rechthoek');
+  const [brushRadius, setBrushRadius] = useState(8);
+  const imageInput = useRef();
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -63,10 +73,12 @@ export function LiveryStudioPage() {
     try {
       const next = await call('livery_action', { action: name, data });
       acceptState(next);
-      if (name === 'add_fill' || name === 'add_stripe') setSelected(next.project.layers.at(-1)?.id || '');
+      if (['add_fill', 'add_stripe', 'add_text', 'add_shape', 'add_brush', 'add_image', 'pen_path'].includes(name)) setSelected(next.project.layers.at(-1)?.id || '');
       setRefresh((value) => value + 1);
+      return next;
     } catch (reason) {
       setError(reason?.message || String(reason));
+      return null;
     } finally {
       setBusy(false);
     }
@@ -123,6 +135,17 @@ export function LiveryStudioPage() {
   const layers = project?.layers || [];
   const layer = layers.find((item) => item.id === selected);
   const paintLayer = layer && ['zone', 'strook', 'tekst', 'vorm', 'pad', 'penseel'].includes(layer.soort);
+  const place = layer?.plaats;
+  const centre = place?.midden || [0, 0, 0];
+  const transform = place && {
+    side: place.zijde || 'L',
+    x: Number(centre[0] || 0),
+    y: Number(centre[2] || 0),
+    z: Number(centre[1] || 0),
+    width: Number(place.breedteM || 1),
+    height: Number(place.hoogteM || place.breedteM || 1),
+    rotation: Number(place.draai || 0),
+  };
   const save = async () => {
     setBusy(true);
     setError('');
@@ -148,6 +171,106 @@ export function LiveryStudioPage() {
   };
   const setColour = (colour) => action('set_colour', { id: layer.id, colour });
   const rename = (name) => action('rename_project', { name });
+  const setTransform = (key, value) => action('transform', { id: layer.id, ...transform, [key]: Number(value) });
+  const activateTool = async (nextTool) => {
+    if (nextTool === 'brush' && layer?.soort !== 'penseel') {
+      const next = await action('add_brush', { colour: fillColor });
+      if (!next) return;
+    }
+    setTool(nextTool);
+    if (nextTool !== 'pen') setPenPoints([]);
+  };
+  const addText = () => action('add_text', { text: textDraft, colour: fillColor, side });
+  const addShape = () => action('add_shape', { shape: shapeChoice, colour: fillColor, side });
+  const addImage = async () => {
+    if (onPhone) {
+      imageInput.current?.click();
+      return;
+    }
+    try {
+      const path = await call('pick_file', { title: 'Choose a livery image' });
+      if (path) await action('add_image', { path, side });
+    } catch (reason) {
+      setError(reason?.message || String(reason));
+    }
+  };
+  const imageFromPhone = (event) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setError('Images must be 20 MB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => setError('Could not read the selected image.');
+    reader.onload = () => {
+      const payload = String(reader.result || '').split(',', 2)[1];
+      if (!payload) {
+        setError('The selected image could not be read.');
+        return;
+      }
+      action('add_image', { name: file.name, base64: payload, side });
+    };
+    reader.readAsDataURL(file);
+  };
+  const finishPen = async () => {
+    if (penPoints.length < 3) {
+      setError('Draw at least three points on the bus to finish a pen path.');
+      return;
+    }
+    const next = await action('pen_path', {
+      screenPoints: penPoints.map(({ x, y }) => ({ x, y })),
+      aspect: penPoints[0].aspect,
+      colour: fillColor,
+    });
+    if (next) setPenPoints([]);
+  };
+  const paintStroke = (points, aspect) => {
+    if (layer?.soort !== 'penseel') {
+      setError('Add or select a brush layer before painting.');
+      return;
+    }
+    action('brush_stroke', {
+      id: layer.id,
+      screenPoints: points.map(({ x, y }) => ({ x, y })),
+      aspect,
+      radiusCm: Number(brushRadius),
+      hardness: 0.6,
+      opacity: 1,
+    });
+  };
+  const moveOnBus = (point) => {
+    if (!layer?.plaats) {
+      setError('Select a text, image, shape, or pen layer to move it on the bus.');
+      return;
+    }
+    action('move_surface', { id: layer.id, screenPoints: [{ x: point.x, y: point.y }], aspect: point.aspect });
+  };
+  const addPenPoint = (point) => {
+    if (penPoints.length >= 2048) {
+      setError('Pen paths can contain at most 2048 points.');
+      return;
+    }
+    setPenPoints((points) => points.length < 2048 ? [...points, point] : points);
+  };
+  const openInGame = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const vehicles = await call('vehicles');
+      set({ vehicles });
+      choose({ paint: project.name });
+      set({ page: 'drive' });
+    } catch (reason) {
+      setError(reason?.message || String(reason));
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    setTextDraft(layer?.tekst || 'Your text');
+  }, [selected, layer?.tekst]);
 
   return html`<section class="livery-studio">
     <header class="studio-header">
@@ -168,9 +291,30 @@ export function LiveryStudioPage() {
           <h2>${t('Design stack')}</h2>
         </div>
         <div class="studio-layer-actions">
-          <${Button} small label="+ Colour" title="Add colour fill layer" disabled=${!studio || busy} onClick=${() => action('add_fill', { colour: '#c83c35' })} />
-          <${Button} small label="+ Stripe" title="Add stripe layer" disabled=${!studio || busy} onClick=${() => action('add_stripe', { colour: '#f4c542' })} />
+          <${Button} small label="+ Colour" title="Add colour fill layer" disabled=${!studio || busy} onClick=${() => action('add_fill', { colour: fillColor })} />
+          <${Button} small label="+ Stripe" title="Add stripe layer" disabled=${!studio || busy} onClick=${() => action('add_stripe', { colour: stripeColor, template: stripeTemplate })} />
+          <${Button} small label="+ Text" title="Add text on the bus" disabled=${!studio || busy} onClick=${addText} />
+          <${Button} small label="+ Shape" title="Add a vector shape" disabled=${!studio || busy} onClick=${addShape} />
+          <${Button} small label="+ Image" title="Import an image decal" disabled=${!studio || busy} onClick=${addImage} />
+          <${Button} small label="+ Brush" title="Add a freehand brush layer" disabled=${!studio || busy} onClick=${() => action('add_brush', { colour: fillColor })} />
         </div>
+        <input ref=${imageInput} type="file" accept=".png,.jpg,.jpeg,.bmp,.tga,.dds,.svg,image/*" hidden onChange=${imageFromPhone} />
+        <label class="studio-colour-field">
+          <span>${t('Fill colour')}</span>
+          <input type="color" value=${fillColor} onChange=${(event) => setFillColor(event.currentTarget.value)} />
+        </label>
+        <label class="studio-colour-field">
+          <span>${t('Stripe colour')}</span>
+          <input type="color" value=${stripeColor} onChange=${(event) => setStripeColor(event.currentTarget.value)} />
+        </label>
+        <label class="field">
+          <span>${t('Stripe preset')}</span>
+          <${Select} raw value=${stripeTemplate} options=${[['onderband', 'Skirt band'], ['raamband', 'Window band'], ['dakband', 'Roof band'], ['schuin', 'Slanted'], ['golf', 'Wave'], ['tweekleurig', 'Two-tone'], ['frontvlak', 'Front face'], ['achtervlak', 'Rear face']]} onChange=${setStripeTemplate} />
+        </label>
+        <label class="field">
+          <span>${t('Default decal side')}</span>
+          <${Select} raw value=${side} options=${[['L', 'Left'], ['R', 'Right'], ['V', 'Front'], ['A', 'Rear'], ['D', 'Roof']]} onChange=${setSide} />
+        </label>
         <div class="studio-layer-list">
           ${layers.map((item, index) => html`<div class=${'studio-layer' + (item.id === selected ? ' on' : '')} onClick=${() => setSelected(item.id)}>
             <button type="button" class="studio-layer-name" title=${item.naam} onClick=${() => setSelected(item.id)}>
@@ -191,15 +335,28 @@ export function LiveryStudioPage() {
         ${error && html`<${Notice} kind="danger">${error}</${Notice}>`}
       </aside>
       <div class="studio-canvas">
+        <div class="studio-toolbar">
+          <${Button} small kind=${tool === 'select' ? 'primary' : ''} label="Orbit" title="Orbit the showroom camera" onClick=${() => activateTool('select')} />
+          <${Button} small kind=${tool === 'move' ? 'primary' : ''} label="Move" title="Drag the selected decal to another bus surface" disabled=${!layer?.plaats} onClick=${() => activateTool('move')} />
+          <${Button} small kind=${tool === 'brush' ? 'primary' : ''} label="Brush" title="Paint freehand on the bus" onClick=${() => activateTool('brush')} />
+          <${Button} small kind=${tool === 'pen' ? 'primary' : ''} label="Pen" title="Click points on the bus to draw a vector path" onClick=${() => activateTool('pen')} />
+          ${tool === 'brush' && html`<label class="studio-brush-size">${t('Brush cm')}<input type="number" min="1" max="100" value=${brushRadius} onInput=${(event) => setBrushRadius(event.currentTarget.value)} /></label>`}
+          ${tool === 'pen' && html`<${Button} small label=${`Finish path (${penPoints.length})`} disabled=${busy || penPoints.length < 3} onClick=${finishPen} />`}
+        </div>
         <${BusPreview}
           class="studio-viewer"
           look=${look}
           realtime
           refresh=${refresh}
+          paintTool=${tool}
           onLiveryTargets=${setTargets}
           onReady=${loadState}
           onError=${setError}
+          onSurfaceStroke=${paintStroke}
+          onSurfacePoint=${addPenPoint}
+          onSurfaceMove=${moveOnBus}
         />
+        ${tool === 'pen' && html`<div class="studio-draw-hint">${t('Click three or more points on the bus, then finish the path.')}</div>`}
       </div>
       <aside class="studio-panel studio-properties">
         <div class="studio-panel-heading">
@@ -221,27 +378,66 @@ export function LiveryStudioPage() {
         ${layer && html`<div class="studio-selected-layer">
           <div class="studio-selected-heading">
             <span class="studio-kicker">${t('Layer properties')}</span>
-            <b>${layer.naam}</b>
+            <${Input} value=${layer.naam} onInput=${() => {}} onBlur=${(event) => {
+              const name = event.currentTarget.value.trim();
+              if (name && name !== layer.naam) action('rename_layer', { id: layer.id, name });
+            }} />
           </div>
           ${paintLayer && html`<label class="studio-colour-field">
             <span>${t('Layer colour')}</span>
             <input type="color" value=${colourOf(layer)} disabled=${busy || layer.vergrendeld} onChange=${(event) => setColour(event.currentTarget.value)} />
           </label>`}
+          <label class="field">
+            <span>${t('Opacity')}</span>
+            <input class="studio-opacity" type="range" min="0" max="1" step="0.01" value=${layer.dekking ?? 1} disabled=${busy || layer.vergrendeld} onChange=${(event) => action('set_opacity', { id: layer.id, opacity: Number(event.currentTarget.value) })} />
+          </label>
+          ${layer.soort === 'tekst' && html`<div class="studio-type-controls">
+            <label class="field"><span>${t('Text')}</span><${Input} value=${textDraft} onInput=${setTextDraft} onBlur=${() => textDraft !== layer.tekst && action('set_text', { id: layer.id, text: textDraft })} /></label>
+            <label class="field"><span>${t('Font')}</span><${Select} raw value=${layer.lettertype || 'Hanken Grotesk'} options=${(studio?.fonts || []).map((font) => [font, font])} onChange=${(font) => action('set_font', { id: layer.id, font })} /></label>
+          </div>`}
+          ${layer.soort === 'vorm' && html`<label class="field">
+            <span>${t('Shape')}</span>
+            <${Select} raw value=${layer.vorm} options=${studio?.shapes || []} onChange=${(shape) => action('set_shape', { id: layer.id, shape })} />
+          </label>`}
+          ${layer.soort === 'afbeelding' && html`<label class="studio-toggle">
+            <input type="checkbox" checked=${!!layer.witDoorzichtig} disabled=${busy || layer.vergrendeld} onChange=${(event) => action('image_white_clear', { id: layer.id, enabled: event.currentTarget.checked })} />
+            <span>${t('Make white transparent')}</span>
+          </label>`}
+          ${layer.soort === 'strook' && html`<label class="field">
+            <span>${t('Stripe template')}</span>
+            <${Select} raw value=${layer.sjabloon} options=${[['onderband', 'Skirt band'], ['raamband', 'Window band'], ['dakband', 'Roof band'], ['schuin', 'Slanted'], ['golf', 'Wave'], ['tweekleurig', 'Two-tone'], ['frontvlak', 'Front face'], ['achtervlak', 'Rear face']]} onChange=${(template) => action('set_stripe_template', { id: layer.id, template })} />
+          </label>`}
+          ${place && html`<div class="studio-transform">
+            <span class="studio-kicker">${t('Surface transform')}</span>
+            <label class="field"><span>${t('Bus side')}</span><${Select} raw value=${transform.side} options=${[['L', 'Left'], ['R', 'Right'], ['V', 'Front'], ['A', 'Rear'], ['D', 'Roof']]} onChange=${(nextSide) => action('transform', { id: layer.id, ...transform, side: nextSide })} /></label>
+            <div class="studio-transform-grid">
+              ${[['x', 'X (m)'], ['y', 'Forward (m)'], ['z', 'Height (m)'], ['width', 'Width (m)'], ['height', 'Height (m)'], ['rotation', 'Rotation (°)']].map(([key, label]) => html`<label class="field">
+                <span>${t(label)}</span>
+                <${Input} type="number" step=${key === 'rotation' ? 1 : 0.05} value=${transform[key]} onInput=${() => {}} onBlur=${(event) => setTransform(key, event.currentTarget.value)} disabled=${busy || layer.vergrendeld} />
+              </label>`)}
+            </div>
+          </div>`}
           <label class="studio-toggle">
             <input type="checkbox" checked=${!!layer.vergrendeld} disabled=${busy} onChange=${() => action('lock', { id: layer.id })} />
             <span>${t('Lock layer')}</span>
           </label>
           <${Button} small kind="danger" label="Delete layer" disabled=${busy || layer.vergrendeld} onClick=${() => action('delete', { id: layer.id })} />
         </div>`}
+        <label class="studio-toggle">
+          <input type="checkbox" checked=${project?.spiegel?.aan !== false} disabled=${!studio || busy} onChange=${(event) => action('set_mirror', { enabled: event.currentTarget.checked })} />
+          <span>${t('Mirror decals to the other side')}</span>
+        </label>
+        ${tool === 'pen' && html`<p class="studio-empty-hint">${t('The pen traces a closed vector shape through your points.')}</p>`}
         <div class="studio-tip">
           <b>${t('Paint on the bus')}</b>
-          <span>${t('The layer stack is rendered into the bus’s actual paint textures. Drag to orbit and scroll to zoom.')}</span>
+          <span>${t('Move mode drags decals across the bus. Orbit mode turns the showroom; scroll to zoom.')}</span>
         </div>
         ${targets.length > 0 && html`<div class="studio-targets">${t('{count} paint texture(s) connected', { count: targets.length })}</div>`}
         ${(studio?.export || exportMessage) && html`<div class="studio-export">
           <b>${t(exportMessage || studio?.export?.message || 'Exporting livery')}</b>
           ${studio?.export && html`<div class="progress"><div style=${`width:${Math.round(studio.export.progress * 100)}%`}></div></div>`}
           ${studio?.export?.error && html`<${Notice} kind="danger">${studio.export.error}</${Notice}>`}
+          ${studio?.export?.finished && !studio.export.error && html`<${Button} small kind="primary" label="Open in game" onClick=${openInGame} disabled=${busy} />`}
         </div>`}
       </aside>
     </div>

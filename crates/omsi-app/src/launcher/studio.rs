@@ -1,7 +1,7 @@
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use omsi_livery::{
     bake::{Bake, BusGeom, MeshIn, Outside, Zones},
-    model::{self, Doc, History, Project, StripeTemplate},
+    model::{self, Doc, History, Kind, PathNode, Place, Project, Side, StripeTemplate, Stroke},
     paint::{self, Canvas, Context, Worker},
     shapes::Raster,
 };
@@ -62,6 +62,7 @@ pub(crate) struct Studio {
     sequence: u64,
     pending: bool,
     root: PathBuf,
+    project_dir: PathBuf,
     export: Option<ExportTask>,
 }
 
@@ -234,7 +235,8 @@ impl Studio {
                 (Project::new(model::new_id("project"), bus.to_string(), start_paint, omsi_livery::now_text()), false)
             }
         };
-        let pictures = Arc::new(HashMap::new());
+        let project_dir = project_dir(&project.id)?;
+        let pictures = Arc::new(load_project_pictures(&project_dir, &project)?);
         let mirror = project.mirror.on.then_some(project.mirror.plane_x.unwrap_or(geom.dims.middle_x()));
         if canvases.is_empty() {
             return Err("No paintable texture canvas could be created.".into());
@@ -259,6 +261,7 @@ impl Studio {
             sequence: 0,
             pending: true,
             root: root.to_path_buf(),
+            project_dir,
             export: None,
         };
         studio.queue()?;
@@ -284,6 +287,12 @@ impl Studio {
         self.pending
     }
 
+    pub(crate) fn hit(&self, origin: Vec3, direction: Vec3) -> Option<(Vec3, Vec3)> {
+        let (index, point, normal, _) = self.geom.hit(origin, direction)?;
+        let triangle = self.geom.tris.get(index)?;
+        (triangle.target.is_some() && !triangle.keep && !triangle.glass).then_some((point, normal))
+    }
+
     pub(crate) fn state(&self) -> Value {
         json!({
             "project": self.project,
@@ -291,6 +300,8 @@ impl Studio {
             "canUndo": self.history.can_undo(),
             "canRedo": self.history.can_redo(),
             "recovered": self.recovered,
+            "fonts": omsi_livery::shapes::font_names(),
+            "shapes": omsi_livery::shapes::SHAPES,
             "export": self.export.as_ref().map(|task| json!({
                 "message": task.message,
                 "progress": task.progress,
@@ -329,9 +340,201 @@ impl Studio {
             "add_stripe" => {
                 self.require_layer_capacity()?;
                 let colour = validated_colour(data)?;
-                let template = data.get("template").cloned().and_then(|v| serde_json::from_value::<StripeTemplate>(v).ok()).unwrap_or(StripeTemplate::Skirt);
+                let template = match data.get("template") {
+                    Some(value) => serde_json::from_value::<StripeTemplate>(value.clone()).map_err(|_| "Choose a supported stripe template.".to_string())?,
+                    None => StripeTemplate::Skirt,
+                };
                 let kind = model::stripe(template, &colour, &self.geom.dims);
                 self.project.layers.push(model::layer(template.label(), kind));
+            }
+            "add_text" => {
+                self.require_layer_capacity()?;
+                let text = string(data, "text")?.trim();
+                if text.is_empty() || text.chars().count() > 256 {
+                    return Err("Text layers must contain 1 to 256 characters.".into());
+                }
+                let font = data.get("font").and_then(Value::as_str).unwrap_or(omsi_livery::shapes::DEFAULT_FONT);
+                if !omsi_livery::shapes::font_names().iter().any(|name| name == font) {
+                    return Err(format!("The font '{font}' is not installed."));
+                }
+                let height_cm = number(data, "heightCm", 30.0)?.clamp(2.0, 150.0);
+                let side = side(data)?;
+                let colour = validated_colour(data)?;
+                let width = (omsi_livery::shapes::text_width(text, font) * height_cm / 100.0).clamp(0.1, 8.0);
+                let place = self.default_place(side, width);
+                let kind = Kind::Text {
+                    text: text.to_string(),
+                    font: font.to_string(),
+                    height_cm,
+                    colour,
+                    outline: None,
+                    spacing: 0.0,
+                    gradient: None,
+                    place,
+                };
+                self.project.layers.push(model::layer("Text", kind));
+            }
+            "add_shape" => {
+                self.require_layer_capacity()?;
+                let shape = data.get("shape").and_then(Value::as_str).unwrap_or("rechthoek");
+                if !omsi_livery::shapes::SHAPES.iter().any(|(key, _)| *key == shape) {
+                    return Err("Choose a supported shape.".into());
+                }
+                let colour = validated_colour(data)?;
+                let side = side(data)?;
+                let mut place = self.default_place(side, 0.8);
+                place.height_m = Some(0.5);
+                place.keep_ratio = false;
+                let kind = Kind::Shape { shape: shape.to_string(), colour, outline: None, gradient: None, place };
+                self.project.layers.push(model::layer("Shape", kind));
+            }
+            "add_brush" => {
+                self.require_layer_capacity()?;
+                let colour = validated_colour(data)?;
+                self.project.layers.push(model::layer("Brush", Kind::Brush { colour, strokes: Vec::new() }));
+            }
+            "add_image" => self.add_image(data)?,
+            "pen_path" => {
+                self.require_layer_capacity()?;
+                let hits = surface_hits(data)?;
+                if hits.len() < 3 {
+                    return Err("Draw at least three points on the bus to finish a pen path.".into());
+                }
+                let colour = validated_colour(data)?;
+                let (place, nodes) = path_from_hits(&hits);
+                self.project.layers.push(model::layer("Pen path", Kind::Path { nodes, colour, outline: None, gradient: None, place }));
+            }
+            "brush_stroke" => {
+                let id = string(data, "id")?;
+                let hits = surface_hits(data)?;
+                if hits.is_empty() {
+                    return Err("The brush stroke did not hit a paintable bus surface.".into());
+                }
+                let radius_cm = number(data, "radiusCm", 8.0)?.clamp(0.1, 100.0);
+                let hardness = number(data, "hardness", 0.5)?.clamp(0.0, 1.0);
+                let opacity = number(data, "opacity", 1.0)?.clamp(0.0, 1.0);
+                let layer = self.project.layer_mut(id).ok_or_else(|| "Select a brush layer first.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before painting.".into());
+                }
+                let Kind::Brush { strokes, .. } = &mut layer.kind else {
+                    return Err("Select a brush layer before painting.".into());
+                };
+                strokes.push(Stroke {
+                    points: hits.iter().map(|(point, _)| point.to_array()).collect(),
+                    normals: hits.iter().map(|(_, normal)| normal.to_array()).collect(),
+                    radius_cm,
+                    hardness,
+                    opacity,
+                    erase: false,
+                });
+            }
+            "set_text" => {
+                let id = string(data, "id")?;
+                let text = string(data, "text")?.trim();
+                if text.is_empty() || text.chars().count() > 256 {
+                    return Err("Text layers must contain 1 to 256 characters.".into());
+                }
+                let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before editing it.".into());
+                }
+                let Kind::Text { text: current, .. } = &mut layer.kind else {
+                    return Err("Select a text layer to edit its text.".into());
+                };
+                *current = text.to_string();
+            }
+            "set_font" => {
+                let id = string(data, "id")?;
+                let font = string(data, "font")?;
+                if !omsi_livery::shapes::font_names().iter().any(|name| name == font) {
+                    return Err(format!("The font '{font}' is not installed."));
+                }
+                let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before editing it.".into());
+                }
+                let Kind::Text { font: current, .. } = &mut layer.kind else {
+                    return Err("Select a text layer to change its font.".into());
+                };
+                *current = font.to_string();
+            }
+            "set_shape" => {
+                let id = string(data, "id")?;
+                let shape = string(data, "shape")?;
+                if !omsi_livery::shapes::SHAPES.iter().any(|(key, _)| *key == shape) {
+                    return Err("Choose a supported shape.".into());
+                }
+                let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before editing it.".into());
+                }
+                let Kind::Shape { shape: current, .. } = &mut layer.kind else {
+                    return Err("Select a shape layer to change its shape.".into());
+                };
+                *current = shape.to_string();
+            }
+            "set_stripe_template" => {
+                let id = string(data, "id")?;
+                let template = serde_json::from_value::<StripeTemplate>(Value::String(string(data, "template")?.to_string()))
+                    .map_err(|_| "Choose a supported stripe template.".to_string())?;
+                let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before editing it.".into());
+                }
+                let Kind::Stripe { colour, .. } = &layer.kind else {
+                    return Err("Select a stripe layer to change its template.".into());
+                };
+                let colour = colour.clone();
+                layer.kind = model::stripe(template, &colour, &self.geom.dims);
+            }
+            "image_white_clear" => {
+                let id = string(data, "id")?;
+                let white_clear = data.get("enabled").and_then(Value::as_bool).ok_or_else(|| "Invalid white-background setting.".to_string())?;
+                let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before editing it.".into());
+                }
+                let Kind::Image { white_clear: current, .. } = &mut layer.kind else {
+                    return Err("Select an image layer to change this setting.".into());
+                };
+                *current = white_clear;
+            }
+            "set_mirror" => {
+                self.project.mirror.on = data.get("enabled").and_then(Value::as_bool).ok_or_else(|| "Invalid mirror setting.".to_string())?;
+                self.context.mirror = self.project.mirror.on.then_some(self.project.mirror.plane_x.unwrap_or(self.geom.dims.middle_x()));
+            }
+            "transform" => {
+                let id = string(data, "id")?;
+                let side = side(data)?;
+                let x = number(data, "x", 0.0)?;
+                let y = number(data, "y", 0.0)?;
+                let z = number(data, "z", 0.0)?;
+                let width = number(data, "width", 1.0)?.clamp(0.02, 20.0);
+                let height = number(data, "height", width)?.clamp(0.02, 20.0);
+                let rotation = number(data, "rotation", 0.0)?.rem_euclid(360.0);
+                let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before editing it.".into());
+                }
+                let place = layer.kind.place_mut().ok_or_else(|| "This layer has no surface transform.".to_string())?;
+                place.side = side;
+                place.centre = Vec3::new(x, y, z);
+                place.width_m = width;
+                place.height_m = Some(height);
+                place.keep_ratio = false;
+                place.rotation = rotation;
+            }
+            "move_surface" => {
+                let id = string(data, "id")?;
+                let (point, normal) = surface_hits(data)?.into_iter().next().ok_or_else(|| "The move did not hit a paintable bus surface.".to_string())?;
+                let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
+                if layer.locked {
+                    return Err("Unlock this layer before moving it.".into());
+                }
+                let place = layer.kind.place_mut().ok_or_else(|| "This layer has no surface transform.".to_string())?;
+                place.side = Side::of_normal(normal);
+                place.centre = point + normal * 0.01;
             }
             "set_colour" => {
                 let id = string(data, "id")?;
@@ -404,6 +607,7 @@ impl Studio {
             }
             _ => return Err(format!("Unknown livery action: {action}")),
         }
+        self.context.mirror = self.project.mirror.on.then_some(self.project.mirror.plane_x.unwrap_or(self.geom.dims.middle_x()));
         let changed = before != self.project.doc();
         if changed {
             self.history.commit(before, &self.project.doc());
@@ -413,6 +617,69 @@ impl Studio {
         self.recovered = false;
         let _ = (renderer, scene);
         Ok(self.state())
+    }
+
+    fn default_place(&self, side: Side, width: f32) -> Place {
+        let dims = self.geom.dims;
+        let mut centre = (dims.min + dims.max) * 0.5;
+        match side {
+            Side::L => centre.x = dims.min.x,
+            Side::R => centre.x = dims.max.x,
+            Side::V => centre.y = dims.max.y,
+            Side::A => centre.y = dims.min.y,
+            Side::D => centre.z = dims.max.z,
+        }
+        let (_, _, normal) = side.axes();
+        Place::new(side, centre + normal * 0.01, width)
+    }
+
+    fn add_image(&mut self, data: &Value) -> Result<(), String> {
+        self.require_layer_capacity()?;
+        let side = side(data)?;
+        let source = data.get("path").and_then(Value::as_str).map(PathBuf::from);
+        let name = data
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| source.as_ref().and_then(|path| path.file_name()).and_then(|name| name.to_str()).map(str::to_string))
+            .ok_or_else(|| "Choose an image file.".to_string())?;
+        let extension = Path::new(&name).extension().and_then(|ext| ext.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "tga" | "dds" | "svg") {
+            return Err("Choose a PNG, JPG, BMP, TGA, DDS, or SVG image.".into());
+        }
+        let bytes = if let Some(source) = source {
+            let metadata = std::fs::metadata(&source).map_err(|error| format!("{}: {error}", source.display()))?;
+            if metadata.len() > 20 * 1024 * 1024 {
+                return Err("Images must be 20 MB or smaller.".into());
+            }
+            std::fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?
+        } else {
+            let encoded = string(data, "base64")?;
+            if encoded.len() > 28 * 1024 * 1024 {
+                return Err("Images must be 20 MB or smaller.".into());
+            }
+            omsi_plugin::api::json::unbase64(encoded).ok_or_else(|| "The selected image data is invalid.".to_string())?
+        };
+        if bytes.len() > 20 * 1024 * 1024 {
+            return Err("Images must be 20 MB or smaller.".into());
+        }
+        let raster = omsi_livery::shapes::decode_image(&bytes, &name)?;
+        let key = format!("{}.{}", model::new_id("image"), extension);
+        let image_dir = self.project_dir.join("beelden");
+        std::fs::create_dir_all(&image_dir).map_err(|error| format!("{}: {error}", image_dir.display()))?;
+        std::fs::write(image_dir.join(&key), &bytes).map_err(|error| format!("Could not save the image asset: {error}"))?;
+
+        let mut pictures = (*self.pictures).clone();
+        pictures.insert(key.clone(), Arc::new(raster.clone()));
+        self.pictures = Arc::new(pictures);
+        self.context.pictures = self.pictures.clone();
+
+        let width = 1.2;
+        let mut place = self.default_place(side, width);
+        place.height_m = Some(width * raster.h as f32 / raster.w.max(1) as f32);
+        let kind = Kind::Image { image: key, white_clear: false, aspect: Some(raster.h as f32 / raster.w.max(1) as f32), place };
+        self.project.layers.push(model::layer(Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("Image"), kind));
+        Ok(())
     }
 
     pub(crate) fn save(&mut self) -> Result<Value, String> {
@@ -614,6 +881,81 @@ fn resolve_base(
     omsi_texture::find_texture(name, &dirs).ok_or_else(|| format!("The bus texture '{}' could not be found.", name))
 }
 
+fn load_project_pictures(dir: &Path, project: &Project) -> Result<HashMap<String, Arc<Raster>>, String> {
+    let mut pictures = HashMap::new();
+    for layer in &project.layers {
+        let Kind::Image { image, .. } = &layer.kind else {
+            continue;
+        };
+        if image.is_empty() || !image.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Err("The project contains an invalid image asset name.".into());
+        }
+        let path = dir.join("beelden").join(image);
+        let bytes = std::fs::read(&path).map_err(|error| format!("Could not restore project image {}: {error}", path.display()))?;
+        let raster = omsi_livery::shapes::decode_image(&bytes, &path.to_string_lossy())?;
+        pictures.insert(image.clone(), Arc::new(raster));
+    }
+    Ok(pictures)
+}
+
+fn path_from_hits(hits: &[(Vec3, Vec3)]) -> (Place, Vec<PathNode>) {
+    let side = Side::of_normal(hits.iter().map(|(_, normal)| *normal).sum::<Vec3>().normalize_or(Vec3::Z));
+    let (u, v, n) = side.axes();
+    let points: Vec<(f32, f32, f32)> = hits.iter().map(|(point, _)| (point.dot(u), point.dot(v), point.dot(n))).collect();
+    let min_u = points.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+    let max_u = points.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
+    let min_v = points.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+    let max_v = points.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+    let width = (max_u - min_u).max(0.08);
+    let height = (max_v - min_v).max(0.08);
+    let depth = points.iter().map(|p| p.2).sum::<f32>() / points.len() as f32 + 0.01;
+    let centre = u * ((min_u + max_u) * 0.5) + v * ((min_v + max_v) * 0.5) + n * depth;
+    let nodes = points
+        .iter()
+        .map(|p| PathNode {
+            p: [((p.0 - min_u) / width).clamp(0.0, 1.0), (1.0 - (p.1 - min_v) / height).clamp(0.0, 1.0)],
+            c1: None,
+            c2: None,
+        })
+        .collect();
+    let mut place = Place::new(side, centre, width);
+    place.height_m = Some(height);
+    place.keep_ratio = false;
+    (place, nodes)
+}
+
+fn surface_hits(data: &Value) -> Result<Vec<(Vec3, Vec3)>, String> {
+    let hits = data.get("hits").and_then(Value::as_array).ok_or_else(|| "No paintable surface points were provided.".to_string())?;
+    hits.iter()
+        .map(|hit| {
+            let point: [f32; 3] = serde_json::from_value(hit.get("point").cloned().unwrap_or(Value::Null)).map_err(|_| "Invalid surface position.".to_string())?;
+            let normal: [f32; 3] = serde_json::from_value(hit.get("normal").cloned().unwrap_or(Value::Null)).map_err(|_| "Invalid surface normal.".to_string())?;
+            let (point, normal) = (Vec3::from_array(point), Vec3::from_array(normal));
+            if !point.is_finite() || !normal.is_finite() || normal.length_squared() < 0.5 {
+                return Err("Invalid surface point.".into());
+            }
+            Ok((point, normal.normalize()))
+        })
+        .collect()
+}
+
+fn side(data: &Value) -> Result<Side, String> {
+    data.get("side")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| "Choose a valid bus side.".to_string())
+        .map(|side: Option<Side>| side.unwrap_or(Side::L))
+}
+
+fn number(data: &Value, key: &str, default: f32) -> Result<f32, String> {
+    let value = match data.get(key) {
+        Some(value) => value.as_f64().ok_or_else(|| format!("{key} must be a number."))? as f32,
+        None => default,
+    };
+    value.is_finite().then_some(value).ok_or_else(|| format!("{key} must be a finite number."))
+}
+
 fn matching_project(bus: &str, paint: &str) -> Option<(Project, bool)> {
     let candidate = omsi_livery::projects()
         .into_iter()
@@ -637,4 +979,35 @@ fn validated_colour(data: &Value) -> Result<String, String> {
     let colour = string(data, "colour")?;
     let rgb = model::parse_hex(colour).ok_or_else(|| "Choose a valid six-digit hex colour.".to_string())?;
     Ok(model::hex(rgb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pen_path_keeps_surface_dimensions_and_normalized_nodes() {
+        let hits = [
+            (Vec3::new(-1.0, -3.0, 1.0), Vec3::NEG_X),
+            (Vec3::new(-1.0, -1.0, 1.0), Vec3::NEG_X),
+            (Vec3::new(-1.0, -1.0, 2.0), Vec3::NEG_X),
+            (Vec3::new(-1.0, -3.0, 2.0), Vec3::NEG_X),
+        ];
+
+        let (place, nodes) = path_from_hits(&hits);
+
+        assert_eq!(place.side, Side::L);
+        assert_eq!(place.width_m, 2.0);
+        assert_eq!(place.height_m, Some(1.0));
+        assert_eq!(nodes.len(), hits.len());
+        assert!(nodes.iter().all(|node| node.p.iter().all(|coordinate| (0.0..=1.0).contains(coordinate))));
+        assert_eq!(nodes.first().unwrap().p, [1.0, 1.0]);
+    }
+
+    #[test]
+    fn numeric_inputs_reject_strings_without_changing_optional_defaults() {
+        assert_eq!(number(&json!({}), "width", 2.0).unwrap(), 2.0);
+        assert_eq!(number(&json!({"width": 1.5}), "width", 2.0).unwrap(), 1.5);
+        assert!(number(&json!({"width": "1.5"}), "width", 2.0).is_err());
+    }
 }

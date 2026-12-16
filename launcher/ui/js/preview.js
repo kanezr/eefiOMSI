@@ -23,7 +23,7 @@ async function frame(args) {
 
 const VIEWS = [['outside', 'Outside view', 'bus'], ['passenger', 'Passenger view', 'users'], ['driver', "Driver's view", 'person']];
 
-export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTargets, onReady, onError, refresh = 0 }) {
+export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTargets, onReady, onError, paintTool = 'select', onSurfaceStroke, onSurfacePoint, onSurfaceMove, refresh = 0 }) {
   const host = useRef();
   const canvas = useRef();
   const [state, setState] = useState('loading');
@@ -33,8 +33,9 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
   const liveryTargets = useRef('');
   const studioReady = useRef(false);
   const previewError = useRef('');
+  const surfacePoints = useRef(null);
   const callbacks = useRef({});
-  callbacks.current = { onLiveryTargets, onReady, onError };
+  callbacks.current = { onLiveryTargets, onReady, onError, onSurfaceStroke, onSurfacePoint, onSurfaceMove };
 
   const wake = (force) => {
     const st = r.current;
@@ -157,17 +158,44 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
   const last = useRef(null);
   const [now, can] = views.split('|');
   const available = can ? can.split(',') : [];
+  const surfacePoint = (event) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+      aspect: rect.width / rect.height,
+    };
+  };
   const pick = (view) => {
     r.current.view = view;
     wake(true);
   };
   return html`<div class=${'viewer ' + cls} ref=${host}
       onPointerDown=${(e) => {
+        if (paintTool === 'pen') {
+          callbacks.current.onSurfacePoint?.(surfacePoint(e));
+          return;
+        }
+        if (paintTool === 'brush' || paintTool === 'move') {
+          const point = surfacePoint(e);
+          surfacePoints.current = { points: [point], aspect: point.aspect };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          return;
+        }
         last.current = { x: e.clientX, y: e.clientY };
         r.current.dragging = true;
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove=${(e) => {
+        if (surfacePoints.current) {
+          const point = surfacePoint(e);
+          const points = surfacePoints.current.points;
+          const previous = points[points.length - 1];
+          if (points.length < 2048 && Math.hypot((point.x - previous.x) * e.currentTarget.clientWidth, (point.y - previous.y) * e.currentTarget.clientHeight) >= 3) {
+            points.push(point);
+          }
+          return;
+        }
         const p = last.current;
         if (!p) return;
         r.current.dx += e.clientX - p.x;
@@ -175,7 +203,25 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         last.current = { x: e.clientX, y: e.clientY };
         wake();
       }}
-      onPointerUp=${() => {
+      onPointerUp=${(e) => {
+        if (surfacePoints.current) {
+          const stroke = surfacePoints.current;
+          surfacePoints.current = null;
+          const point = surfacePoint(e);
+          if (paintTool === 'brush') {
+            if (stroke.points.length < 2048) stroke.points.push(point);
+            callbacks.current.onSurfaceStroke?.(stroke.points, stroke.aspect);
+          } else if (paintTool === 'move') {
+            callbacks.current.onSurfaceMove?.(point);
+          }
+          return;
+        }
+        last.current = null;
+        r.current.dragging = false;
+        wake(true);
+      }}
+      onPointerCancel=${(e) => {
+        surfacePoints.current = null;
         last.current = null;
         r.current.dragging = false;
         wake(true);

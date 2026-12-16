@@ -12,7 +12,7 @@
 use super::super::*;
 use glam::DVec3;
 use omsi_render::{Camera, Lighting, Renderer, Scene};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Receiver};
 
 /// What the showroom shows.
@@ -508,11 +508,82 @@ impl Showroom {
     }
 
     pub fn livery_action(&mut self, renderer: &Renderer, action: &str, data: &Value) -> Result<Value, String> {
+        let camera = if matches!(action, "brush_stroke" | "pen_path" | "move_surface") {
+            let aspect = data.get("aspect").and_then(Value::as_f64).ok_or_else(|| "Missing surface view size.".to_string())? as f32;
+            if !aspect.is_finite() || !(0.1..=10.0).contains(&aspect) {
+                return Err("Invalid surface view size.".into());
+            }
+            Some(self.outside_camera(aspect)?)
+        } else {
+            None
+        };
         let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
         let studio = shown.studio.as_mut().ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to edit this bus.".into()))?;
-        let state = studio.action(renderer, &mut shown.scene, action, data)?;
+        let mut resolved = data.clone();
+        if let Some(camera) = camera {
+            let points = data.get("screenPoints").and_then(Value::as_array).ok_or_else(|| "No surface points were provided.".to_string())?;
+            if points.is_empty() || points.len() > 2048 {
+                return Err("A surface action must contain between 1 and 2048 points.".into());
+            }
+            let aspect = data.get("aspect").and_then(Value::as_f64).ok_or_else(|| "Missing surface view size.".to_string())? as f32;
+            if !aspect.is_finite() || !(0.1..=10.0).contains(&aspect) {
+                return Err("Invalid surface view size.".into());
+            }
+            if action == "move_surface" && points.len() != 1 {
+                return Err("Move actions require exactly one screen point.".into());
+            }
+            let mut hits = Vec::new();
+            for point in points {
+                let x = point.get("x").and_then(Value::as_f64).ok_or_else(|| "Invalid horizontal screen coordinate.".to_string())? as f32;
+                let y = point.get("y").and_then(Value::as_f64).ok_or_else(|| "Invalid vertical screen coordinate.".to_string())? as f32;
+                if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                    return Err("Screen coordinates must be between 0 and 1.".into());
+                }
+                let (origin, direction) = camera.ray(x * 2.0 - 1.0, 1.0 - y * 2.0, aspect, DVec3::ZERO);
+                if let Some((point, normal)) = studio.hit(origin, direction) {
+                    hits.push(json!({ "point": point.to_array(), "normal": normal.to_array() }));
+                }
+            }
+            if hits.is_empty() {
+                return Err("The stroke did not hit a paintable bus surface.".into());
+            }
+            resolved["hits"] = json!(hits);
+        }
+        let state = studio.action(renderer, &mut shown.scene, action, &resolved)?;
         self.dirty = true;
         Ok(state)
+    }
+
+    fn outside_camera(&self, aspect: f32) -> Result<Camera, String> {
+        if self.view != PreviewView::Outside {
+            return Err("Switch to the outside view before painting on the bus.".into());
+        }
+        let shown = self.shown.as_ref().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        let fov = 30.0f32;
+        let half_v = (fov.to_radians() * 0.5).tan();
+        let free = ((1.0 - self.focus_now) * 2.0).clamp(0.3, 1.0);
+        let fit = (shown.length * 0.5 + 1.0) / (half_v * aspect * free * 0.92).max(0.1);
+        let fit_v = (shown.centre.z.max(1.0) * 1.3 + 1.0) / half_v.max(0.05);
+        let dist = (fit.max(fit_v) * self.zoom).max(8.0);
+        let (sy, cy) = self.yaw.to_radians().sin_cos();
+        let (sp, cp) = self.pitch.to_radians().sin_cos();
+        let target = DVec3::new(shown.centre.x as f64, shown.centre.y as f64, (shown.centre.z * 0.75) as f64);
+        let dir = DVec3::new((sy * cp) as f64, (cy * cp) as f64, -sp as f64);
+        let mut position = target - dir * dist as f64;
+        position.z = position.z.max(0.6);
+        let cove = Cove::of(shown.length);
+        let offset = glam::Vec2::new(position.x as f32 - shown.centre.x, position.y as f32 - shown.centre.y).length();
+        position.z = position.z.max(cove.height_at(offset.min(cove.flat + cove.round - 2.0)) as f64 + 1.0);
+        let side = (self.focus_now - 0.5) * 2.0 * half_v * aspect;
+        Ok(Camera {
+            position,
+            yaw: self.yaw - side.atan().to_degrees(),
+            pitch: -self.pitch,
+            roll: 0.0,
+            fov_deg: fov,
+            near: 0.2,
+            far: 6000.0,
+        })
     }
 
     pub fn livery_save(&mut self) -> Result<Value, String> {
