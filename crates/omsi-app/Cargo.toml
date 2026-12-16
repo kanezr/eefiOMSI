@@ -68,6 +68,7 @@ omsi-ui = { path = "../omsi-ui" }
 omsi-launcher-core = { path = "../omsi-launcher-core" }
 omsi-launcher-api = { path = "../omsi-launcher-api" }
 omsi-launcher-model = { path = "../omsi-launcher-model" }
+omsi-livery = { path = "../omsi-livery" }
 serde.workspace = true
 hashbrown.workspace = true
 parking_lot.workspace = true

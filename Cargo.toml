@@ -41,6 +41,7 @@ members = [
     "crates/omsi-mt",
     "crates/omsi-app",
     "crates/omsi-srcscan",
+    "crates/omsi-livery",
     "tools/omsi-check",
 ]
 exclude = ["launcher/src-tauri"]
