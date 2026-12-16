@@ -42,6 +42,10 @@ export function LiveryStudioPage() {
   const [selected, setSelected] = useState('');
   const [projectName, setProjectName] = useState('');
   const [tool, setTool] = useState('select');
+  const [guidesVisible, setGuidesVisible] = useState(true);
+  const [snapEnabled, setSnapEnabled] = useState(false);
+  const [snapToleranceCm, setSnapToleranceCm] = useState(12);
+  const [lightingPreset, setLightingPreset] = useState('studio');
   const [penPoints, setPenPoints] = useState([]);
   const [side, setSide] = useState('L');
   const [fillColor, setFillColor] = useState('#c83c35');
@@ -98,6 +102,11 @@ export function LiveryStudioPage() {
     } finally {
       setBusy(false);
     }
+  };
+  const changeLighting = async (preset) => {
+    const previous = lightingPreset;
+    setLightingPreset(preset);
+    if (!await action('studio_lighting', { preset })) setLightingPreset(previous);
   };
 
   const sendLivePreview = () => {
@@ -384,7 +393,12 @@ export function LiveryStudioPage() {
       setError('Select a text, image, shape, or pen layer to move it on the bus.');
       return;
     }
-    const values = { screenPoints: [{ x: point.x, y: point.y }], aspect: point.aspect };
+    const values = {
+      screenPoints: [{ x: point.x, y: point.y }],
+      aspect: point.aspect,
+      snap: snapEnabled,
+      snapTolerance: Math.max(1, Math.min(50, Number(snapToleranceCm) || 12)) / 100,
+    };
     if (finish) finishLivePreview(layer.id, 'move_surface', values);
     else queueLivePreview(layer.id, 'move_surface', values);
   };
@@ -493,6 +507,15 @@ export function LiveryStudioPage() {
           <${Button} small kind=${tool === 'pen' ? 'primary' : ''} label="Pen" title="Click points on the bus to draw a vector path" onClick=${() => activateTool('pen')} />
           ${tool === 'brush' && html`<label class="studio-brush-size">${t('Brush cm')}<input type="number" min="1" max="100" value=${brushRadius} onInput=${(event) => setBrushRadius(event.currentTarget.value)} /></label>`}
           ${tool === 'pen' && html`<${Button} small label=${`Finish path (${penPoints.length})`} disabled=${busy || penPoints.length < 3} onClick=${finishPen} />`}
+          <${Button} small kind=${guidesVisible ? 'primary' : ''} label="Guides" title="Show or hide bus panel and alignment guides" onClick=${() => setGuidesVisible((visible) => !visible)} />
+          <${Button} small kind=${snapEnabled ? 'primary' : ''} label="Snap" title="Snap decal movement to bus guides" onClick=${() => setSnapEnabled((enabled) => !enabled)} />
+          ${snapEnabled && html`<label class="studio-snap-tolerance" title="Distance from a guide before a decal snaps">
+            ${t('Snap cm')}<input type="number" min="1" max="50" step="1" value=${snapToleranceCm} onInput=${(event) => setSnapToleranceCm(event.currentTarget.value)} />
+          </label>`}
+          <label class="studio-lighting">
+            <span>${t('Lighting')}</span>
+            <${Select} raw value=${lightingPreset} disabled=${busy} options=${[['studio', 'Studio'], ['daylight', 'Daylight'], ['night', 'Night / street']]} onChange=${changeLighting} />
+          </label>
         </div>
         <${BusPreview}
           class="studio-viewer"
@@ -500,6 +523,8 @@ export function LiveryStudioPage() {
           realtime
           refresh=${refresh}
           paintTool=${tool}
+          showGuides=${guidesVisible}
+          onLightingPreset=${setLightingPreset}
           onLiveryTargets=${setTargets}
           onReady=${loadState}
           onError=${setError}

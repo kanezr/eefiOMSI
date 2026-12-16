@@ -4,6 +4,28 @@ Releases are started by hand from `main` as the beta `MAJOR.MINOR.PATCH`, and te
 promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the downloads are on the
 [Releases](https://github.com/kanezr/eefiOMSI/releases) page.'
 
+## eefiOMSI v0.4.0
+
+## Improved physics (still experimental)
+- **Tyre forces respond progressively to slip**: longitudinal slip ratio and lateral slip
+  angle determine grip, with combined forces limited by the tyre friction circle. Wheel
+  rotation responds to contact forces and still supports lockup under heavy braking.
+- **Throttle input is smoothed before vehicle scripts run**; engine torque curves, gearbox
+  behavior, and per-wheel brake forces continue to come from the vehicle's scripts.
+- **Per-axle suspension data is respected**: experimental spring and damper rates use the
+  `.bus` values and script spring factors without an artificial minimum-damping override.
+- **Experimental physics fallbacks are grouped in one configuration** for vehicle values
+  or tyre response not supplied by the vehicle definition.
+
+## Fixes
+- **Forward headlights no longer spill into the dashboard as readily**: their spotlight
+  origins are moved beyond the cab's conservative self-occlusion boundary.
+- **Snow leaves cobblestone and paving textures more visible**: those materials receive a
+  reduced snow overlay in both renderer paths.
+- **Experimental-physics curb impacts are smoother**: tyre contacts roll over the rounded
+  ground envelope, and per-step contact-height changes account for wheel speed and slope to
+  avoid sudden suspension kicks.
+
 ## eefiOMSI v0.3.0
 ## New
 - **Improved physics (experimental), used to be bouncier physics**: the optional wheel-mass

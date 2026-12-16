@@ -23,9 +23,14 @@ async function frame(args) {
 
 const VIEWS = [['outside', 'Outside view', 'bus'], ['passenger', 'Passenger view', 'users'], ['driver', "Driver's view", 'person']];
 
-export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTargets, onReady, onError, paintTool = 'select', onSurfaceStroke, onSurfacePoint, onSurfaceMove, refresh = 0 }) {
+export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTargets, onReady, onError, onLightingPreset, showGuides = false, paintTool = 'select', onSurfaceStroke, onSurfacePoint, onSurfaceMove, refresh = 0 }) {
   const host = useRef();
   const canvas = useRef();
+  const guideCanvas = useRef();
+  const currentGuides = useRef([]);
+  const currentLightingPreset = useRef('');
+  const showGuidesRef = useRef(showGuides);
+  showGuidesRef.current = showGuides;
   const [state, setState] = useState('loading');
   // what the loop sends next: the drag and zoom gathered since the last picture
   const r = useRef({ alive: true, force: true, dx: 0, dy: 0, zoom: 1, view: null, dragging: false, easing: false, painting: false, wake: null });
@@ -35,7 +40,40 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
   const previewError = useRef('');
   const surfacePoints = useRef(null);
   const callbacks = useRef({});
-  callbacks.current = { onLiveryTargets, onReady, onError, onSurfaceStroke, onSurfacePoint, onSurfaceMove };
+  callbacks.current = { onLiveryTargets, onReady, onError, onLightingPreset, onSurfaceStroke, onSurfacePoint, onSurfaceMove };
+
+  const drawGuides = () => {
+    const element = guideCanvas.current;
+    const bounds = host.current;
+    if (!element || !bounds) return;
+    const ratio = window.devicePixelRatio || 1;
+    const width = bounds.clientWidth;
+    const height = bounds.clientHeight;
+    const pixelWidth = Math.round(width * ratio);
+    const pixelHeight = Math.round(height * ratio);
+    if (element.width !== pixelWidth || element.height !== pixelHeight) {
+      element.width = pixelWidth;
+      element.height = pixelHeight;
+    }
+    const context = element.getContext('2d');
+    if (!context) return;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    if (!showGuidesRef.current) return;
+    context.lineWidth = 1.25;
+    context.lineCap = 'round';
+    for (const guide of currentGuides.current) {
+      const points = guide?.points;
+      if (!Array.isArray(points) || points.length !== 2 || points.some((point) => !Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite))) continue;
+      context.strokeStyle = guide.name === 'center' ? 'rgba(255, 205, 112, .82)' : 'rgba(115, 210, 246, .78)';
+      context.setLineDash(guide.name === 'windows' ? [6, 4] : [3, 5]);
+      context.beginPath();
+      context.moveTo(points[0][0] * width, points[0][1] * height);
+      context.lineTo(points[1][0] * width, points[1][1] * height);
+      context.stroke();
+    }
+    context.setLineDash([]);
+  };
 
   const wake = (force) => {
     const st = r.current;
@@ -84,6 +122,12 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         try {
           const { head, jpeg } = await frame(args);
           if (!st.alive) break;
+          currentGuides.current = head.guides || [];
+          drawGuides();
+          if (head.lightingPreset && currentLightingPreset.current !== head.lightingPreset) {
+            currentLightingPreset.current = head.lightingPreset;
+            callbacks.current.onLightingPreset?.(head.lightingPreset);
+          }
           if (head.error && previewError.current !== head.error) {
             previewError.current = head.error;
             callbacks.current.onError?.(head.error);
@@ -129,7 +173,12 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         else await new Promise((res) => (st.wake = res));
       }
     })();
-    const ro = new ResizeObserver(() => host.current?.clientWidth && wake(true));
+    const ro = new ResizeObserver(() => {
+      if (host.current?.clientWidth) {
+        drawGuides();
+        wake(true);
+      }
+    });
     ro.observe(host.current);
     const off = on('games-ended', () => wake(true));
     const visible = () => { if (!document.hidden) wake(true); };
@@ -149,12 +198,19 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
     if (!look?.bus) return;
     studioReady.current = false;
     liveryTargets.current = '';
+    currentGuides.current = [];
+    currentLightingPreset.current = '';
+    drawGuides();
     call('preview_look', look).then(() => wake(true));
   }, [key]);
 
   useEffect(() => {
     wake(true);
   }, [refresh]);
+
+  useEffect(() => {
+    drawGuides();
+  }, [showGuides]);
 
   const last = useRef(null);
   const [now, can] = views.split('|');
@@ -245,6 +301,7 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         wake();
       }}>
     <canvas ref=${canvas} style=${{ visibility: state === 'failed' || state === 'loading' ? 'hidden' : 'visible' }}></canvas>
+    <canvas class="preview-guides" ref=${guideCanvas} aria-hidden="true"></canvas>
     ${state === 'loading' && html`<div class="state"><${Spinner} /> ${t('Preparing the preview…')}</div>`}
     ${state === 'switching' && html`<div class="state corner"><${Spinner} /></div>`}
     ${state === 'failed' && html`<div class="state"><${Icon} name="bus" size=${28} /> ${t('No preview of this bus')}</div>`}

@@ -235,8 +235,15 @@ pub fn vehicle_lights(
 fn spot_origins(model: &omsi_model::Model, bounding_box: Option<[f32; 6]>, vals: &[f32; 12], fades: &[f32], value_of: &dyn Fn(&str) -> f32) -> Vec<(Vec3, f32)> {
     let dl = Vec3::new(vals[3], vals[4], vals[5]).normalize_or_zero();
     if dl.y > 0.3 {
-        let lamps = spot_headlamps(model, fades, value_of);
+        let mut lamps = spot_headlamps(model, fades, value_of);
         if !lamps.is_empty() {
+            let nose = model.meshes.iter().flat_map(|m| m.light_enh.iter().map(|l| l.pos[1]).chain(m.light_enh_2.iter().map(|l| l.pos[1]))).reduce(f32::max);
+            if let Some(nose) = nose {
+                let y = exterior_headlamp_y(nose, bounding_box);
+                for (at, _) in &mut lamps {
+                    at.y = at.y.max(y);
+                }
+            }
             return lamps;
         }
     }
@@ -270,6 +277,9 @@ fn spot_origins(model: &omsi_model::Model, bounding_box: Option<[f32; 6]>, vals:
             // (a spot ahead of the lamps, the Grand Paris-Moulon Citaro's 55 cm: back onto them)
             apex.y = n + 0.05;
         }
+        if let Some(nose) = nose {
+            apex.y = apex.y.max(exterior_headlamp_y(nose, bounding_box));
+        }
     } else if dl.y < -0.3 {
         let face = match (tail.filter(|t| *t < apex.y), bb) {
             (Some(t), Some((_, rear))) => Some(t.max(rear)),
@@ -296,6 +306,15 @@ fn spot_origins(model: &omsi_model::Model, bounding_box: Option<[f32; 6]>, vals:
     let spread = (on_face.iter().sum::<f32>() / on_face.len().max(1) as f32).min(half_width);
     let sides: &[f32] = if spread > 0.1 { &[-1.0, 1.0] } else { &[0.0] };
     sides.iter().map(|side| (apex + Vec3::X * spread * side, 1.0 / sides.len() as f32)).collect()
+}
+
+/// Keep a road-facing headlamp outside the cab's conservative self-occlusion box. A source
+/// inside that box is treated as an interior light, so the cab's dashboard is not occluded.
+fn exterior_headlamp_y(nose: f32, bounding_box: Option<[f32; 6]>) -> f32 {
+    let Some(bb) = bounding_box else { return nose + 0.01 };
+    let front = bb[4] + bb[1] * 0.5;
+    let face = if front - nose <= 1.5 { front } else { nose };
+    nose.max(face - 0.15) + 0.01
 }
 
 /// A `[spotlight_cookie]`'s direction in its vehicle's frame (x right, y ahead, z up),
@@ -866,9 +885,18 @@ mod spot_tests {
         assert!(got.iter().all(|(p, _)| p.z == 0.76 && (p.y + 5.85).abs() < 1e-4), "a rear spot keeps its own height: {got:?}");
         let inside = mesh(vec![lamp(-0.5, 2.0, 1.0, "x"), lamp(0.5, 2.0, 1.0, "x"), omsi_model::LightEnh2 { color: [255.0, 190.0, 0.0], ..lamp(0.9, 5.8, 0.9, "x") }]);
         let got = at(&inside, &["x"], &[], &low);
-        assert!(got.iter().all(|(p, _)| p.z == 0.76 && (p.y - 5.85).abs() < 1e-4), "white lamps far behind the nose: {got:?}");
+        assert!(got.iter().all(|(p, _)| p.z == 0.76 && (p.y - 5.86).abs() < 1e-4), "white lamps far behind the nose: {got:?}");
+        let recessed = mesh(vec![
+            lamp(-0.8, 5.4, 1.05, "abbl_l"),
+            lamp(0.8, 5.4, 1.05, "abbl_r"),
+            omsi_model::LightEnh2 { color: [90.0, 90.0, 90.0], ..lamp(0.0, 5.8, 1.0, "marker") },
+        ]);
+        let got = at(&recessed, &["abbl_l", "abbl_r"], &[], &low);
+        assert!(got.iter().all(|(p, _)| p.y >= 5.86), "recessed headlights remained inside the cab occlusion box: {got:?}");
         let got = super::spot_origins(&omsi_model::Model::default(), bb, &low, &[], &|_| 0.0);
         assert!(near(&got, &[(Vec3::new(0.0, 3.55, 0.76), 1.0)]), "no lamps: {got:?}");
+        assert!((super::exterior_headlamp_y(5.8, bb) - 5.86).abs() < 1e-5);
+        assert!((super::exterior_headlamp_y(5.8, Some([2.5, 20.0, 3.0, 0.0, 0.0, 1.5])) - 5.81).abs() < 1e-5);
     }
 }
 

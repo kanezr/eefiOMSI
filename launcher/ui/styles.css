@@ -708,6 +708,7 @@ table.table { width: 100%; border-collapse: collapse; }
 .preview-views button.on { background: var(--accent); color: var(--accent-text); }
 .preview-views button:disabled { opacity: 0.4; cursor: default; }
 .viewer { container-type: inline-size; }
+.preview-guides { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 /* --- livery studio ------------------------------------------------------------------- */
 
@@ -721,7 +722,12 @@ table.table { width: 100%; border-collapse: collapse; }
 .studio-canvas { position: relative; min-width: 0; min-height: 320px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius); background: #191919; }
 .viewer.studio-viewer { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; background: #191919; }
 .studio-toolbar { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; align-items: center; gap: 5px; max-width: calc(100% - 24px); overflow-x: auto; padding: 5px; border: 1px solid rgba(255,255,255,.12); border-radius: var(--radius-sm); background: rgba(14,14,14,.78); }
+.viewer.studio-viewer .preview-views { top: auto; bottom: 12px; }
 .studio-toolbar .btn { flex: none; }
+.studio-lighting { display: inline-flex; align-items: center; gap: 5px; flex: none; color: #ddd; font-size: 11px; }
+.studio-lighting .select { min-width: 105px; max-width: 130px; min-height: 28px; }
+.studio-snap-tolerance { display: inline-flex; align-items: center; gap: 5px; flex: none; color: #ddd; font-size: 11px; }
+.studio-snap-tolerance input { width: 48px; height: 28px; padding: 3px 5px; border: 1px solid #555; border-radius: 4px; background: #222; color: #fff; }
 .studio-brush-size { display: inline-flex; align-items: center; gap: 5px; color: #eee; font-size: 11px; }
 .studio-brush-size input { width: 52px; height: 28px; padding: 3px 5px; border: 1px solid #555; border-radius: 4px; background: #222; color: #fff; }
 .studio-draw-hint { position: absolute; z-index: 4; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 6px 10px; border-radius: 5px; background: rgba(14,14,14,.78); color: #eee; font-size: 12px; pointer-events: none; white-space: nowrap; }

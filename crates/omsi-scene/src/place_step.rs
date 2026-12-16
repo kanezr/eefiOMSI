@@ -22,6 +22,7 @@ struct GroundIds {
     ground_detail: Option<(TextureId, f32)>,
     ground_repeats: f32,
     ground_wet: f32,
+    ground_snow_cover: Option<f32>,
     water_mat: MaterialId,
     tree_mesh: MeshId,
 }
@@ -97,6 +98,7 @@ impl World {
                 ground_detail: g.ground_detail,
                 ground_repeats: g.ground_repeats,
                 ground_wet: g.ground_wet,
+                ground_snow_cover: g.ground_snow_cover,
                 water_mat: g.water_mat,
                 tree_mesh: g.tree_mesh,
             }
@@ -243,7 +245,7 @@ impl World {
         mesh: &MeshData,
         g: &GroundIds,
     ) -> (MeshId, Option<MeshId>, Option<TextureId>) {
-        let GroundIds { ground_id, plain_terrain_mat, ground_detail, ground_repeats, ground_wet, .. } = *g;
+        let GroundIds { ground_id, plain_terrain_mat, ground_detail, ground_repeats, ground_wet, ground_snow_cover, .. } = *g;
         let id = gpu.add_mesh(renderer, scene, mesh);
         tg.meshes.push(id);
         // the tile's night light map (lamp light pools on the ground)
@@ -256,7 +258,7 @@ impl World {
             Some(img) => {
                 let tex = gpu.add_data(renderer, scene, img);
                 tg.textures.push(tex);
-                let m = renderer.add_terrain_material(
+                let m = renderer.add_terrain_material_extra(
                     scene,
                     ground_id,
                     Some(tex),
@@ -264,13 +266,14 @@ impl World {
                     ground_repeats,
                     lm,
                     ground_wet,
+                    omsi_render::MaterialExtra { snow_cover: ground_snow_cover, ..Default::default() },
                 );
                 let m = gpu.material(renderer, scene, m);
                 tg.materials.push(m);
                 m
             }
             None if lm.is_some() => {
-                let m = renderer.add_terrain_material(
+                let m = renderer.add_terrain_material_extra(
                     scene,
                     ground_id,
                     None,
@@ -278,6 +281,7 @@ impl World {
                     ground_repeats,
                     lm,
                     ground_wet,
+                    omsi_render::MaterialExtra { snow_cover: ground_snow_cover, ..Default::default() },
                 );
                 let m = gpu.material(renderer, scene, m);
                 tg.materials.push(m);
@@ -300,7 +304,7 @@ impl World {
             (None, _) => mat,
             (Some(_), None) => plain_terrain_mat,
             (Some(_), Some(_)) => {
-                let m = renderer.add_terrain_material(
+                let m = renderer.add_terrain_material_extra(
                     scene,
                     ground_id,
                     None,
@@ -308,6 +312,7 @@ impl World {
                     ground_repeats,
                     lm,
                     ground_wet,
+                    omsi_render::MaterialExtra { snow_cover: ground_snow_cover, ..Default::default() },
                 );
                 let m = gpu.material(renderer, scene, m);
                 tg.materials.push(m);
@@ -373,7 +378,7 @@ impl World {
             });
         let gdirs: Vec<&Path> = ground_dirs.iter().map(|p| p.as_path()).collect();
         let cfg = self.textures.cfg(&gt.texture, &gdirs);
-        let m = renderer.add_terrain_layer_material(
+        let m = renderer.add_terrain_layer_material_extra(
             scene,
             layer_tex,
             tex,
@@ -381,6 +386,10 @@ impl World {
             gt.repeats(),
             lm,
             cfg.wetness_kind(),
+            omsi_render::MaterialExtra {
+                snow_cover: crate::terrain_paint::snow_cover(&gt.texture, &gdirs),
+                ..Default::default()
+            },
         );
         let m = gpu.material(renderer, scene, m);
         tg.materials.push(m);
@@ -452,6 +461,7 @@ impl World {
                 let dirs_ref: Vec<&Path> = dirs.iter().map(|p| p.as_path()).collect();
                 let cfg = self.textures.cfg(&t.file, &dirs_ref);
                 let wet = cfg.wetness_kind();
+                let snow_cover = crate::terrain_paint::snow_cover(&t.file, &dirs_ref);
                 if cfg.terrain_mapping {
                     sg.terrain.push(sg.materials.len());
                 }
@@ -471,6 +481,7 @@ impl World {
                     MaterialExtra {
                         no_z_write: alpha == AlphaMode::Blend,
                         moisture: wet,
+                        snow_cover,
                         ..MaterialExtra::default()
                     },
                 );

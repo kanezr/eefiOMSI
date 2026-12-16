@@ -6,12 +6,12 @@ use super::*;
 fn surface_grip_factor(kind: omsi_geometry::SurfaceKind, wet: f32, puddle_depth: f32) -> f32 {
     let wet = wet > 0.05;
     let surface = match kind {
-        omsi_geometry::SurfaceKind::Paving => if wet { 0.65 } else { 0.8 },
-        omsi_geometry::SurfaceKind::SoftGround => if wet { 0.4 } else { 0.55 },
-        omsi_geometry::SurfaceKind::Kerb => 0.9,
+        omsi_geometry::SurfaceKind::Paving => if wet { EXPERIMENTAL_PHYSICS_CONFIG.paving_wet_grip } else { EXPERIMENTAL_PHYSICS_CONFIG.paving_dry_grip },
+        omsi_geometry::SurfaceKind::SoftGround => if wet { EXPERIMENTAL_PHYSICS_CONFIG.soft_ground_wet_grip } else { EXPERIMENTAL_PHYSICS_CONFIG.soft_ground_dry_grip },
+        omsi_geometry::SurfaceKind::Kerb => EXPERIMENTAL_PHYSICS_CONFIG.kerb_grip,
         _ => 1.0,
     };
-    surface * (1.0 - 0.65 * puddle_depth.clamp(0.0, 1.0))
+    surface * (1.0 - EXPERIMENTAL_PHYSICS_CONFIG.puddle_grip_loss * puddle_depth.clamp(0.0, 1.0))
 }
 
 fn rolling_resistance_force(base: f32, mass: f32, load: f32, speed: f32, ground: f32) -> f32 {
@@ -28,6 +28,27 @@ fn open_diff_force(wanted: f32, left_capacity: f32, right_capacity: f32, both_gr
 
 fn lateral_friction_capacity(total: f32, longitudinal: f32) -> f32 {
     (total * total - longitudinal * longitudinal).max(0.0).sqrt()
+}
+
+fn longitudinal_slip_force(longitudinal_speed: f32, wheel_speed: f32, capacity: f32) -> f32 {
+    let reference = longitudinal_speed.abs().max(EXPERIMENTAL_PHYSICS_CONFIG.slip_reference_speed_mps);
+    let slip_ratio = (wheel_speed - longitudinal_speed) / reference;
+    capacity.max(0.0) * (slip_ratio / EXPERIMENTAL_PHYSICS_CONFIG.longitudinal_slip_ratio).tanh()
+}
+
+fn lateral_slip_force(longitudinal_speed: f32, lateral_speed: f32, capacity: f32) -> f32 {
+    let reference = longitudinal_speed.abs().max(EXPERIMENTAL_PHYSICS_CONFIG.slip_reference_speed_mps);
+    let slip_angle = (lateral_speed / reference).atan();
+    -capacity.max(0.0) * (slip_angle / EXPERIMENTAL_PHYSICS_CONFIG.lateral_slip_angle_rad).tanh()
+}
+
+fn smooth_throttle(current: f32, target: f32, dt: f32) -> f32 {
+    if !dt.is_finite() || dt <= 0.0 {
+        return current;
+    }
+    let target = if target.is_finite() { target.clamp(0.0, 1.0) } else { 0.0 };
+    let tau = EXPERIMENTAL_PHYSICS_CONFIG.throttle_response_seconds.max(1e-3);
+    current + (target - current) * (1.0 - (-dt / tau).exp())
 }
 
 #[cfg(test)]
@@ -67,6 +88,32 @@ mod improved_physics_tests {
         assert_eq!(lateral_friction_capacity(10.0, 10.0), 0.0);
         assert_eq!(lateral_friction_capacity(10.0, 12.0), 0.0);
     }
+
+    #[test]
+    fn tyre_forces_follow_slip_and_saturate_at_available_grip() {
+        let forward = longitudinal_slip_force(20.0, 21.0, 10.0);
+        let braking = longitudinal_slip_force(20.0, 19.0, 10.0);
+        let cornering = lateral_slip_force(20.0, 2.0, 8.0);
+        assert!(forward > 0.0 && braking < 0.0 && cornering < 0.0);
+        assert!(longitudinal_slip_force(20.0, 40.0, 10.0) > forward);
+        assert!(longitudinal_slip_force(20.0, 100.0, 10.0) <= 10.0);
+        assert!(lateral_slip_force(20.0, 100.0, 8.0).abs() <= 8.0);
+        assert_eq!(longitudinal_slip_force(20.0, 40.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn experimental_throttle_smoothing_is_stable_and_isolated_from_legacy_physics() {
+        let definition = Vehicle::default();
+        let mut improved = RigidBody::from_definition_with_bouncy(&definition, &[], true);
+        let initial = improved.filter_script_throttle(1.0, 1.0 / 60.0);
+        assert!(initial > 0.0 && initial < 1.0);
+        let after_half_second = (0..29).fold(initial, |_, _| improved.filter_script_throttle(1.0, 1.0 / 60.0));
+        assert!(after_half_second > 0.95);
+        assert!(improved.filter_script_throttle(0.0, 1.0 / 60.0) < after_half_second);
+        assert_eq!(improved.filter_script_throttle(1.0, 0.0), improved.filtered_throttle);
+        let mut standard = RigidBody::from_definition_with_bouncy(&definition, &[], false);
+        assert_eq!(standard.filter_script_throttle(1.0, 1.0 / 60.0), 1.0);
+    }
 }
 
 impl RigidBody {
@@ -81,7 +128,7 @@ impl RigidBody {
         hub_heights: &[Option<f32>],
         bouncy_suspension: bool,
     ) -> RigidBody {
-        let mass = if def.mass < 100.0 { def.mass * 1000.0 } else { def.mass }.max(500.0);
+        let mass = if def.mass < 100.0 { def.mass * 1000.0 } else { def.mass }.max(EXPERIMENTAL_PHYSICS_CONFIG.minimum_mass_kg);
         let moi = def.moment_of_inertia;
         let scale = if moi[0] < 5000.0 { 1000.0 } else { 1.0 };
         // `[momentofintertia]` goes to ODE as I11, I22, I33 of Omsi.exe's y-up body frame
@@ -99,29 +146,22 @@ impl RigidBody {
         let mut wheels = Vec::new();
         let mut wheel_axle = Vec::new();
         for (ai, a) in def.axles.iter().enumerate() {
-            let r = (a.wheel_diameter / 2.0).max(0.15);
+            let r = (a.wheel_diameter / 2.0).max(EXPERIMENTAL_PHYSICS_CONFIG.minimum_wheel_radius_m);
             let z = hub_heights.get(ai).copied().flatten().unwrap_or(r);
-            let k = if a.spring > 0.0 { a.spring * 1000.0 } else { 150_000.0 };
-            let c = if a.damper > 0.0 { a.damper * 1000.0 } else { 12_000.0 };
-            let max_force = if a.max_force > 0.0 { a.max_force * 1000.0 } else { 200_000.0 };
+            let k = if a.spring > 0.0 { a.spring * 1000.0 } else { EXPERIMENTAL_PHYSICS_CONFIG.spring_rate_kn_m * 1000.0 };
+            let c = if a.damper > 0.0 { a.damper * 1000.0 } else { EXPERIMENTAL_PHYSICS_CONFIG.damper_rate_kn_s_m * 1000.0 };
+            let max_force = if a.max_force > 0.0 { a.max_force * 1000.0 } else { EXPERIMENTAL_PHYSICS_CONFIG.maximum_suspension_force_kn * 1000.0 };
             // where the tyres stand across (the middle of the band between the two widths)
             // and where the strut pushes the body (the outer width)
             let outer = (a.max_width / 2.0).max(0.3);
-            let inner = if a.min_width > 0.0 && a.min_width < a.max_width { (a.max_width + a.min_width) / 4.0 } else { outer * 0.85 };
+            let inner = if a.min_width > 0.0 && a.min_width < a.max_width { (a.max_width + a.min_width) / 4.0 } else { outer * EXPERIMENTAL_PHYSICS_CONFIG.default_inner_width_ratio };
             let tyre_k = TYRE_K.max(k * TYRE_OVER_SPRING);
-            let unsprung_mass = (loads.get(ai).copied().unwrap_or(0.0) / 9.81 * UNSPRUNG).max(40.0);
+            let unsprung_mass = (loads.get(ai).copied().unwrap_or(0.0) / 9.81 * UNSPRUNG).max(EXPERIMENTAL_PHYSICS_CONFIG.minimum_unsprung_mass_kg);
             let tyre_c = (TYRE_C * (tyre_k / TYRE_K).sqrt())
                 .max(2.0 * TYRE_DAMPING_RATIO * (tyre_k * unsprung_mass).sqrt());
-            let sprung_mass = (loads.get(ai).copied().unwrap_or(0.0) / 9.81 - unsprung_mass).max(40.0);
-            // Weak axle dampers can leave the bouncy model's sprung mass oscillating on a flat road.
-            let c = if bouncy_suspension {
-                c.max(2.0 * BOUNCY_SUSPENSION_DAMPING_RATIO * (k * sprung_mass).sqrt())
-            } else {
-                c
-            };
             for side in [-1.0f32, 1.0] {
                 let inertia_inv = if a.inertia_inv > 0.0 { a.inertia_inv } else { DEFAULT_INERTIA_INV };
-                wheels.push(RigidWheel { spin: 0.0, slipping: false, locked: false, inertia_inv, attach: Vec3::new(side * inner, a.long, z), lever: side * (outer - inner), radius: r, driven: a.driven, steered: (a.long - front_long).abs() < 0.01, steer: 0.0, tyre_k, tyre_c, spring: k, damper: c, max_force, spring_factor: 1.0, rest_load: 0.0, compression: 0.0, compression_rate: 0.0, touch: None, on_ground: true, rotation_deg: 0.0, rpm: 0.0, load: 0.0, ground_z: 0.0, ground_seen: false, walls: Vec::new(), step_force: 0.0, surface_kind: omsi_geometry::SurfaceKind::Unknown, surface_wetness: 0.0, puddle_depth: 0.0 });
+                wheels.push(RigidWheel { spin: 0.0, slipping: false, locked: false, inertia_inv, attach: Vec3::new(side * inner, a.long, z), lever: side * (outer - inner), radius: r, driven: a.driven, steered: (a.long - front_long).abs() < 0.01, steer: 0.0, tyre_k, tyre_c, spring: k, damper: c, max_force, spring_factor: EXPERIMENTAL_PHYSICS_CONFIG.default_spring_factor, rest_load: 0.0, compression: 0.0, compression_rate: 0.0, touch: None, on_ground: true, rotation_deg: 0.0, rpm: 0.0, load: 0.0, ground_z: 0.0, ground_seen: false, walls: Vec::new(), step_force: 0.0, surface_kind: omsi_geometry::SurfaceKind::Unknown, surface_wetness: 0.0, puddle_depth: 0.0 });
                 wheel_axle.push(ai);
             }
         }
@@ -133,9 +173,50 @@ impl RigidBody {
         // a file without a usable `[inv_min_turnradius]` still steers its front axle as far
         // as the old default lock
         let inv_min_turn_radius = if def.inv_min_turn_radius > 0.0 { def.inv_min_turn_radius } else { max_steer_deg.to_radians().tan() / s };
-        let springs: f32 = def.axles.iter().map(|a| 2.0 * if a.spring > 0.0 { a.spring } else { 150.0 }).sum();
+        let springs: f32 = def.axles.iter().map(|a| 2.0 * if a.spring > 0.0 { a.spring } else { EXPERIMENTAL_PHYSICS_CONFIG.spring_rate_kn_m }).sum();
         let body_freq = (springs / (mass / 1000.0)).max(0.0).sqrt();
-        RigidBody { mass, inertia, cog, position: DVec3::ZERO, orientation: Quat::IDENTITY, velocity: Vec3::ZERO, omega: Vec3::ZERO, wheels, wheel_axle, steer_deg: 0.0, kappa: 0.0, max_steer_deg, rot_pnt_long: def.rot_pnt_long, inv_min_turn_radius, body_freq, holding: true, rolling_resistance: if def.rolling_resistance > 0.0 { def.rolling_resistance } else { 0.008 * mass * 9.81 }, accel_body: Vec3::ZERO, friction: 0.85, street_cond: 0.0, wheel_impacts: Vec::new(), coupled: Vec::new(), spawned_inside: None, wheel_walls: true, bouncy_suspension }
+        RigidBody {
+            mass,
+            inertia,
+            cog,
+            position: DVec3::ZERO,
+            orientation: Quat::IDENTITY,
+            velocity: Vec3::ZERO,
+            omega: Vec3::ZERO,
+            wheels,
+            wheel_axle,
+            steer_deg: 0.0,
+            kappa: 0.0,
+            max_steer_deg,
+            rot_pnt_long: def.rot_pnt_long,
+            inv_min_turn_radius,
+            body_freq,
+            holding: true,
+            rolling_resistance: if def.rolling_resistance > 0.0 {
+                def.rolling_resistance
+            } else {
+                EXPERIMENTAL_PHYSICS_CONFIG.rolling_resistance_fraction * mass * 9.81
+            },
+            accel_body: Vec3::ZERO,
+            friction: EXPERIMENTAL_PHYSICS_CONFIG.default_friction,
+            street_cond: 0.0,
+            wheel_impacts: Vec::new(),
+            coupled: Vec::new(),
+            spawned_inside: None,
+            wheel_walls: true,
+            bouncy_suspension,
+            filtered_throttle: 0.0,
+        }
+    }
+
+    /// Smooth the script's pedal input only for the experimental model; vehicle scripts
+    /// continue to supply the engine torque curve, gearbox, and per-wheel brake forces.
+    pub(crate) fn filter_script_throttle(&mut self, throttle: f32, dt: f32) -> f32 {
+        if !self.bouncy_suspension {
+            return throttle;
+        }
+        self.filtered_throttle = smooth_throttle(self.filtered_throttle, throttle, dt);
+        self.filtered_throttle
     }
 
     pub(super) fn tyre_friction(&self, wheel: usize) -> f32 {
@@ -148,10 +229,13 @@ impl RigidBody {
 
     fn rolling_ground_factor(street_cond: f32, kind: omsi_geometry::SurfaceKind) -> f32 {
         match kind {
-            omsi_geometry::SurfaceKind::Paving => 1.3,
-            omsi_geometry::SurfaceKind::Kerb => 1.2,
-            omsi_geometry::SurfaceKind::SoftGround => 3.0,
-            omsi_geometry::SurfaceKind::Snow => 2.0 + (street_cond - 1.0).clamp(0.0, 1.0) * 2.0,
+            omsi_geometry::SurfaceKind::Paving => EXPERIMENTAL_PHYSICS_CONFIG.paving_rolling_resistance,
+            omsi_geometry::SurfaceKind::Kerb => EXPERIMENTAL_PHYSICS_CONFIG.kerb_rolling_resistance,
+            omsi_geometry::SurfaceKind::SoftGround => EXPERIMENTAL_PHYSICS_CONFIG.soft_ground_rolling_resistance,
+            omsi_geometry::SurfaceKind::Snow => {
+                EXPERIMENTAL_PHYSICS_CONFIG.snow_rolling_resistance
+                    + (street_cond - 1.0).clamp(0.0, 1.0) * EXPERIMENTAL_PHYSICS_CONFIG.snow_slush_rolling_resistance
+            }
             _ => 1.0,
         }
     }
@@ -436,22 +520,28 @@ impl RigidBody {
                 let (tyre_f, tyre_static, n) = if omsi_suspension(self.bouncy_suspension) {
                     omsi_strut(w, r, hub0, position, cog, self.cog, rot, up, self.velocity, omega_world, h, probe)
                 } else {
-                    let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(40.0);
-                    let k = w.spring * w.spring_factor.max(0.05);
-                    // How far the ground under the tyre can rise within a substep: a tyre rolls up
-                    // a step along its envelope, never steeper than 2.4 (see CLIMB). A reading
-                    // that leaps higher (a kerb's edge or a surface object's rim caught for one
-                    // substep: +25 cm under the Urbino's front wheel at a Spandau kerb) is
-                    // climbed at that pace - taken at once it struck the wheel with 260 kN and
-                    // threw it into its arch.
-                    let v_along = (self.velocity + omega_world.cross((hub - self.position).as_vec3())).dot(fwd_h).abs();
-                    let max_rise = (v_along.max(0.5) * 2.4 + 0.3) * h;
-                    let need = found[i].map(|(need, _, _)| if w.ground_seen { need.min(w.ground_z + r as f64 + max_rise as f64) } else { need });
-                    let touch = need.map(|need| ((need - hub0.z) / up.z.max(0.3) as f64) as f32);
+                    let m_w = (w.rest_load / 9.81 * UNSPRUNG).max(EXPERIMENTAL_PHYSICS_CONFIG.minimum_unsprung_mass_kg);
+                    let k = w.spring * w.spring_factor.max(0.0);
+                    let v_hub = self.velocity + omega_world.cross((hub - self.position).as_vec3());
+                    let v_along = v_hub.dot(fwd_h).abs();
+                    let right_h = Vec3::new(fwd_h.y, -fwd_h.x, 0.0);
+                    let v_across = v_hub.dot(right_h).abs();
+                    let need = found[i].map(|(need, slope, _)| {
+                        if !w.ground_seen {
+                            return need;
+                        }
+                        let rise_speed = if self.bouncy_suspension {
+                            v_along * slope.abs() + v_across * 2.4 + 0.3
+                        } else {
+                            v_along.max(0.5) * 2.4 + 0.3
+                        };
+                        need.min(w.ground_z + r as f64 + (rise_speed * h) as f64)
+                    });
                     if let Some(need) = need {
                         w.ground_z = need - r as f64;
                         w.ground_seen = true;
                     }
+                    let touch = need.map(|need| ((need - hub0.z) / up.z.max(0.3) as f64) as f32);
                     let (tyre_f, tyre_static) = match touch {
                         // (a wheel that cannot reach the ground at full droop hangs in the air)
                         Some(t) if t >= -DROOP - 0.05 => {
@@ -636,7 +726,23 @@ impl RigidBody {
             // of the bus, a parked bus crept down an 8 % slope at 2 mm/s.
             let mut outer = force + contacts.iter().map(|c| c.base).sum::<Vec3>();
             let mut rolling_long = vec![0.0f32; contacts.len()];
+            let slip_tires = self.bouncy_suspension && !omsi_cfg::flags::OMSI_NO_WHEEL_SLIP.is_set();
             for (k, c) in contacts.iter().enumerate() {
+                let slip_active = c.v_long.abs() > STANDING
+                    || c.drive.abs() > 1.0
+                    || c.wheel.is_some_and(|i| {
+                        (self.wheels[i].spin * self.wheels[i].radius - c.v_long).abs()
+                            > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps
+                    });
+                if slip_tires && slip_active {
+                    if let Some(i) = c.wheel {
+                        let wheel = &self.wheels[i];
+                        let mu_n = self.tyre_friction(i) * c.grip;
+                        rolling_long[k] = longitudinal_slip_force(c.v_long, wheel.spin * wheel.radius, mu_n);
+                        outer += c.fwd * rolling_long[k];
+                        continue;
+                    }
+                }
                 // a slipping wheel passes on the sliding friction, whichever way the tyre
                 // slides over the road (the wheel's own speed against the ground's)
                 if let Some(w) = c.wheel.map(|i| &self.wheels[i]).filter(|w| w.slipping) {
@@ -653,7 +759,20 @@ impl RigidBody {
                     outer += c.fwd * c.drive;
                 }
             }
-            let standing: Vec<usize> = (0..contacts.len()).filter(|&k| contacts[k].v_long.abs() <= STANDING && !contacts[k].wheel.is_some_and(|i| self.wheels[i].slipping)).collect();
+            let standing: Vec<usize> = (0..contacts.len())
+                .filter(|&k| {
+                    let c = &contacts[k];
+                    let slip_active = c.v_long.abs() > STANDING
+                        || c.drive.abs() > 1.0
+                        || c.wheel.is_some_and(|i| {
+                            (self.wheels[i].spin * self.wheels[i].radius - c.v_long).abs()
+                                > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps
+                        });
+                    c.v_long.abs() <= STANDING
+                        && !(slip_tires && slip_active)
+                        && !c.wheel.is_some_and(|i| self.wheels[i].slipping)
+                })
+                .collect();
             let hold = |axis: Vec3, mass: f32, cap: &dyn Fn(&Contact) -> f32| -> Vec<f32> {
                 let need = -outer.dot(axis) - self.velocity.dot(axis) * mass / h;
                 let total: f32 = standing.iter().map(|&k| cap(&contacts[k])).sum();
@@ -675,10 +794,23 @@ impl RigidBody {
                 } else {
                     max_f
                 };
-                let f_world = c.base + c.fwd * f_long;
+                let f_lateral = if self.bouncy_suspension
+                    && c.lateral
+                    && (c.v_long.abs() > STANDING || (self.velocity + omega_world.cross(c.r)).dot(c.right).abs() > STANDING)
+                {
+                    let v_lateral = (self.velocity + omega_world.cross(c.r)).dot(c.right);
+                    lateral_slip_force(c.v_long, v_lateral, c.lateral_cap)
+                } else {
+                    0.0
+                };
+                let f_world = c.base + c.fwd * f_long + c.right * f_lateral;
                 long_sum += f_long * c.fwd.dot(body_fwd);
                 if let Some(i) = c.wheel {
-                    self.wheels[i].advance_spin(c, f_long, mu, h);
+                    if self.bouncy_suspension && !omsi_cfg::flags::OMSI_NO_WHEEL_SLIP.is_set() {
+                        self.wheels[i].advance_spin_with_slip(c, f_long, h);
+                    } else {
+                        self.wheels[i].advance_spin(c, f_long, mu, h);
+                    }
                 }
                 force += f_world;
                 torque += rot.inverse().mul_vec3(c.r).cross(rot.inverse().mul_vec3(f_world));
@@ -855,6 +987,14 @@ impl RigidBody {
         let airborne = omsi_suspension(self.bouncy_suspension) && self.wheels.iter().any(|w| !w.on_ground);
         if self.holding && (m * v_fwd * v_fwd * kappa > grip_all || slipping || airborne) {
             self.holding = false;
+        }
+        let v_side = self.velocity.dot(rot.mul_vec3(Vec3::X)).abs();
+        if self.bouncy_suspension && v_fwd.abs().max(v_side) > STANDING {
+            self.holding = false;
+            return (force, torque);
+        }
+        if self.bouncy_suspension && !self.holding {
+            return (force, torque);
         }
         // (holding, a tyre may pass several times its grip for the moment it takes
         // the body to follow a quick turn of the wheel: OMSI sets the yaw rate outright)

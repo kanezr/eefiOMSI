@@ -10,7 +10,7 @@
 //! is ready, so the picture never goes blank while switching.
 
 use super::super::*;
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use omsi_render::{Camera, Lighting, Renderer, Scene};
 use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Receiver};
@@ -57,6 +57,66 @@ struct Shown {
     length: f32,
     weather: omsi_content::weather::Weather,
     lighting: Lighting,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LightingPreset {
+    #[default]
+    Studio,
+    Daylight,
+    Night,
+}
+
+impl LightingPreset {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Studio => "studio",
+            Self::Daylight => "daylight",
+            Self::Night => "night",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "studio" => Some(Self::Studio),
+            "daylight" => Some(Self::Daylight),
+            "night" => Some(Self::Night),
+            _ => None,
+        }
+    }
+
+    fn apply(self, mut lighting: Lighting) -> Lighting {
+        match self {
+            Self::Studio => {}
+            Self::Daylight => {
+                lighting.sun_dir = Vec3::new(0.25, -0.3, 0.92).normalize();
+                lighting.sun_intensity = 1.0;
+                lighting.sun_color = Vec3::new(1.0, 0.98, 0.92);
+                lighting.secondary = Vec3::new(0.3, 0.34, 0.4);
+                lighting.ambient = Vec3::new(0.2, 0.22, 0.27);
+                lighting.sky_color = Vec3::new(0.58, 0.74, 0.96);
+                lighting.night = 0.0;
+                lighting.night_maps = Some(0.0);
+                lighting.sky_weights = [1.0, 0.0, 0.0];
+                lighting.shadows = true;
+            }
+            Self::Night => {
+                lighting.sun_dir = Vec3::new(-0.3, -0.45, 0.84).normalize();
+                lighting.sun_intensity = 0.32;
+                lighting.sun_color = Vec3::new(1.0, 0.63, 0.34);
+                lighting.secondary = Vec3::new(0.18, 0.12, 0.09);
+                lighting.ambient = Vec3::new(0.13, 0.12, 0.18);
+                lighting.sky_color = Vec3::new(0.055, 0.075, 0.14);
+                lighting.fog_color = Vec3::new(0.06, 0.075, 0.12);
+                lighting.night = 1.0;
+                lighting.night_maps = Some(1.0);
+                lighting.sky_weights = [0.0, 0.0, 1.0];
+                lighting.shadows = false;
+                lighting.night_brightness = 0.1;
+            }
+        }
+        lighting
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -148,6 +208,7 @@ pub struct Showroom {
     /// Bumped at every drawing of the picture (the launcher shows an unchanged one only once).
     pub drawn: u64,
     fresh_light: bool,
+    lighting_preset: LightingPreset,
 }
 
 /// Names the bus whose preview is being read and placed, until it is in the picture.
@@ -235,6 +296,7 @@ impl Showroom {
             generation: 0,
             drawn: 0,
             fresh_light: true,
+            lighting_preset: LightingPreset::Studio,
         }
     }
 
@@ -496,7 +558,7 @@ impl Showroom {
             length = total;
         }
         add_studio(renderer, &mut scene, glam::Vec2::new(centre.x, centre.y), length, super::showroom_enhanced(&crate::settings::Settings::load()));
-        let lighting = lighting_for(&args, &weather, &sky);
+        let lighting = self.lighting_preset.apply(lighting_for(&args, &weather, &sky));
         log::info!("showroom: {} ({} meshes, {:.1} m long) placed in {:.2} s", r.look.bus, render.instances.len(), length, t0.elapsed().as_secs_f64());
         let _ = std::fs::remove_file(placing_mark());
         Shown { look: r.look, scene, world: Some(world), vehicle: Some(vehicle), render: Some(render), trailers, studio, studio_error, centre, length, weather, lighting }
@@ -508,6 +570,41 @@ impl Showroom {
             .and_then(|shown| shown.studio.as_ref())
             .map(super::studio::Studio::targets)
             .unwrap_or_default()
+    }
+
+    pub fn livery_guides(&self, aspect: f32) -> Vec<Value> {
+        if self.view != PreviewView::Outside || !aspect.is_finite() || aspect <= 0.0 {
+            return Vec::new();
+        }
+        let Some(shown) = self.shown.as_ref() else { return Vec::new() };
+        let Some(studio) = shown.studio.as_ref() else { return Vec::new() };
+        let Ok(camera) = self.outside_camera(aspect) else { return Vec::new() };
+        let dims = studio.guide_bounds();
+        let x = if camera.position.x as f32 >= dims.middle_x() { dims.max.x } else { dims.min.x };
+        let mid_z = (dims.min.z + dims.max.z) * 0.5;
+        let window_z = dims.window.filter(|z| *z > dims.min.z && *z < dims.max.z).unwrap_or(mid_z);
+        let definitions = [
+            ("windows", Vec3::new(x, dims.min.y, window_z), Vec3::new(x, dims.max.y, window_z)),
+            ("level", Vec3::new(x, dims.min.y, mid_z), Vec3::new(x, dims.max.y, mid_z)),
+            ("center", Vec3::new(dims.middle_x(), dims.min.y, dims.max.z), Vec3::new(dims.middle_x(), dims.max.y, dims.max.z)),
+            ("front", Vec3::new(x, dims.min.y, dims.min.z), Vec3::new(x, dims.min.y, dims.max.z)),
+            ("rear", Vec3::new(x, dims.max.y, dims.min.z), Vec3::new(x, dims.max.y, dims.max.z)),
+        ];
+        let view_proj = camera.view_proj(aspect, camera.position);
+        definitions
+            .into_iter()
+            .map(|(name, start, end)| {
+                let project = |point: Vec3| {
+                    let ndc = view_proj.project_point3((point.as_dvec3() - camera.position).as_vec3());
+                    [(ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5]
+                };
+                json!({ "name": name, "points": [project(start), project(end)] })
+            })
+            .collect()
+    }
+
+    pub fn lighting_preset_name(&self) -> &'static str {
+        self.lighting_preset.name()
     }
 
     pub fn livery_painting(&self) -> bool {
@@ -523,6 +620,20 @@ impl Showroom {
     }
 
     pub fn livery_action(&mut self, renderer: &Renderer, action: &str, data: &Value) -> Result<Value, String> {
+        if action == "studio_lighting" {
+            let name = data.get("preset").and_then(Value::as_str).ok_or_else(|| "Choose a showroom lighting preset.".to_string())?;
+            let preset = LightingPreset::parse(name).ok_or_else(|| format!("Unknown showroom lighting preset: {name}"))?;
+            let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+            let studio = shown.studio.as_ref().ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to change showroom lighting.".into()))?;
+            let args = args_for(&shown.look);
+            let sky = crate::weather_setup::SkyState { clouds: None, model: None, look: args.session_settings };
+            shown.lighting = preset.apply(lighting_for(&args, &shown.weather, &sky));
+            let state = studio.state();
+            self.lighting_preset = preset;
+            self.fresh_light = true;
+            self.dirty = true;
+            return Ok(state);
+        }
         let property = data.get("property").and_then(Value::as_str).unwrap_or("");
         let surface_action = matches!(action, "brush_stroke" | "pen_path" | "move_surface")
             || (action == "preview_layer" && matches!(property, "brush_stroke" | "pen_path" | "move_surface"));
@@ -778,7 +889,8 @@ impl Showroom {
         if let Some(s) = self.shown.as_mut() {
             let args = args_for(&s.look);
             let sky = crate::weather_setup::SkyState { clouds: None, model: None, look: args.session_settings };
-            s.lighting = lighting_for(&args, &s.weather, &sky);
+            let lighting = lighting_for(&args, &s.weather, &sky);
+            s.lighting = self.lighting_preset.apply(lighting);
             self.fresh_light = true;
             self.dirty = true;
         }
@@ -847,6 +959,24 @@ mod tests {
         assert!(!w.snow && !w.snow_on_road);
         assert_eq!(w.precip[0], 0.0);
         assert!(w.fog.0 >= 10_000.0);
+    }
+
+    #[test]
+    fn lighting_presets_keep_studio_baseline_and_distinguish_day_and_night() {
+        let baseline = Lighting::default();
+        let studio = LightingPreset::Studio.apply(baseline.clone());
+        assert_eq!(studio.sun_dir, baseline.sun_dir);
+        assert_eq!(studio.sun_intensity, baseline.sun_intensity);
+        assert_eq!(studio.ambient, baseline.ambient);
+        let baseline_sun = baseline.sun_intensity;
+        let daylight = LightingPreset::Daylight.apply(baseline.clone());
+        assert_eq!(daylight.night, 0.0);
+        assert!(daylight.sun_intensity > baseline_sun);
+        let night = LightingPreset::Night.apply(baseline);
+        assert_eq!(night.night, 1.0);
+        assert_eq!(night.night_maps, Some(1.0));
+        assert_eq!(night.sky_weights, [0.0, 0.0, 1.0]);
+        assert!(!night.shadows);
     }
 
     fn look(bus: &str) -> Look {

@@ -36,17 +36,90 @@ use tyre::{track_walls, tread_step, tyre_line};
 pub const DROOP: f32 = 0.15;
 /// Compression at which the bump stop takes over (m). A deflated air suspension rests on it.
 pub const BUMP: f32 = 0.24;
+
+/// One place for physics-only fallback values and experimental tyre response when a vehicle
+/// definition or its scripts do not provide a value.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ExperimentalPhysicsConfig {
+    pub(crate) minimum_mass_kg: f32,
+    pub(crate) minimum_wheel_radius_m: f32,
+    pub(crate) default_spring_factor: f32,
+    pub(crate) default_inner_width_ratio: f32,
+    pub(crate) spring_rate_kn_m: f32,
+    pub(crate) damper_rate_kn_s_m: f32,
+    pub(crate) maximum_suspension_force_kn: f32,
+    pub(crate) default_wheel_inertia_inverse: f32,
+    pub(crate) rolling_resistance_fraction: f32,
+    pub(crate) default_friction: f32,
+    pub(crate) unsprung_mass_fraction: f32,
+    pub(crate) minimum_unsprung_mass_kg: f32,
+    pub(crate) tyre_stiffness_n_m: f32,
+    pub(crate) tyre_damping_ns_m: f32,
+    pub(crate) tyre_damping_ratio: f32,
+    pub(crate) longitudinal_slip_ratio: f32,
+    pub(crate) lateral_slip_angle_rad: f32,
+    pub(crate) slip_reference_speed_mps: f32,
+    pub(crate) slipping_threshold_mps: f32,
+    pub(crate) static_friction_speed_mps: f32,
+    pub(crate) throttle_response_seconds: f32,
+    pub(crate) paving_dry_grip: f32,
+    pub(crate) paving_wet_grip: f32,
+    pub(crate) soft_ground_dry_grip: f32,
+    pub(crate) soft_ground_wet_grip: f32,
+    pub(crate) kerb_grip: f32,
+    pub(crate) puddle_grip_loss: f32,
+    pub(crate) paving_rolling_resistance: f32,
+    pub(crate) kerb_rolling_resistance: f32,
+    pub(crate) soft_ground_rolling_resistance: f32,
+    pub(crate) snow_rolling_resistance: f32,
+    pub(crate) snow_slush_rolling_resistance: f32,
+}
+
+pub(crate) const EXPERIMENTAL_PHYSICS_CONFIG: ExperimentalPhysicsConfig = ExperimentalPhysicsConfig {
+    minimum_mass_kg: 500.0,
+    minimum_wheel_radius_m: 0.15,
+    default_spring_factor: 1.0,
+    default_inner_width_ratio: 0.85,
+    spring_rate_kn_m: 150.0,
+    damper_rate_kn_s_m: 12.0,
+    maximum_suspension_force_kn: 200.0,
+    default_wheel_inertia_inverse: 0.002,
+    rolling_resistance_fraction: 0.008,
+    default_friction: 0.85,
+    unsprung_mass_fraction: 0.12,
+    minimum_unsprung_mass_kg: 40.0,
+    tyre_stiffness_n_m: 900_000.0,
+    tyre_damping_ns_m: 3_000.0,
+    tyre_damping_ratio: 0.3,
+    longitudinal_slip_ratio: 0.12,
+    lateral_slip_angle_rad: 0.12,
+    slip_reference_speed_mps: 2.0,
+    slipping_threshold_mps: 0.15,
+    static_friction_speed_mps: 0.15,
+    throttle_response_seconds: 0.15,
+    paving_dry_grip: 0.8,
+    paving_wet_grip: 0.65,
+    soft_ground_dry_grip: 0.55,
+    soft_ground_wet_grip: 0.4,
+    kerb_grip: 0.9,
+    puddle_grip_loss: 0.65,
+    paving_rolling_resistance: 1.3,
+    kerb_rolling_resistance: 1.2,
+    soft_ground_rolling_resistance: 3.0,
+    snow_rolling_resistance: 2.0,
+    snow_slush_rolling_resistance: 2.0,
+};
+
 /// The wheel between the road and the strut: its share of the corner's mass (axle, hub,
 /// brake, tyre - about an eighth on a bus), and the tyre's vertical stiffness (N/m) and
 /// damping (N s/m). Taken as massless, the wheel stood wherever the road put it: a bump
 /// shoved it into the arch within a substep, the strut's damper kicked the body into the
 /// air, and the wheel then dropped to its full droop at once - the bus hopped over a
 /// manhole cover with its wheels flicking in and out of the body.
-const UNSPRUNG: f32 = 0.12;
-const TYRE_K: f32 = 900_000.0;
-const TYRE_C: f32 = 3_000.0;
-const TYRE_DAMPING_RATIO: f32 = 0.3;
-const BOUNCY_SUSPENSION_DAMPING_RATIO: f32 = 0.3;
+const UNSPRUNG: f32 = EXPERIMENTAL_PHYSICS_CONFIG.unsprung_mass_fraction;
+const TYRE_K: f32 = EXPERIMENTAL_PHYSICS_CONFIG.tyre_stiffness_n_m;
+const TYRE_C: f32 = EXPERIMENTAL_PHYSICS_CONFIG.tyre_damping_ns_m;
+const TYRE_DAMPING_RATIO: f32 = EXPERIMENTAL_PHYSICS_CONFIG.tyre_damping_ratio;
 /// The frame OMSI's per-frame damping of the body's pitch and roll is measured in (see
 /// `RigidBus::step`): a thirtieth of a second, the rate its options.cfg caps OMSI at.
 const OMSI_FRAME: f32 = 1.0 / 30.0;
@@ -320,16 +393,45 @@ impl RigidWheel {
         self.rotation_deg = (self.rotation_deg + self.spin.to_degrees() * h).rem_euclid(360.0);
     }
 
+    /// Integrate wheel torque against the experimental tyre's slip-derived contact force.
+    fn advance_spin_with_slip(&mut self, c: &Contact, f_long: f32, h: f32) {
+        let r = self.radius.max(0.05);
+        let brake = c.brake.max(0.0);
+        if self.locked && brake <= (c.drive - f_long).abs() {
+            self.locked = false;
+        }
+        if self.locked {
+            self.spin = 0.0;
+        } else {
+            let direction = if self.spin.abs() > 0.05 { sign(self.spin) } else { sign(c.v_long) };
+            let candidate = self.spin + h * self.inertia_inv * r * (c.drive - direction * brake - f_long);
+            if brake > 0.0 && direction != 0.0 && candidate * direction <= 0.0 {
+                self.spin = 0.0;
+                self.locked = true;
+            } else {
+                self.spin = candidate;
+            }
+        }
+        if self.locked {
+            self.spin = 0.0;
+        }
+        self.slipping = self.locked
+            || (self.spin * r - c.v_long).abs() > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps;
+        self.rpm = self.spin * 60.0 / std::f32::consts::TAU;
+        self.rotation_deg = (self.rotation_deg + self.spin.to_degrees() * h).rem_euclid(360.0);
+    }
+
     /// Compression the static load gives with the current spring factor.
     pub fn rest_compression(&self) -> f32 {
-        self.rest_load / (self.spring * self.spring_factor.max(0.05))
+        let spring = self.spring * self.spring_factor.max(0.0);
+        if spring > 0.0 { self.rest_load / spring } else { BUMP }
     }
 }
 
 /// The static load on each wheel of each axle (N): the weight shared so that the axle loads
 /// balance the centre of gravity (a least-squares split when there are more than two axles).
 pub fn wheel_rest_loads(def: &Vehicle) -> Vec<f32> {
-    let mass = if def.mass < 100.0 { def.mass * 1000.0 } else { def.mass }.max(500.0);
+    let mass = if def.mass < 100.0 { def.mass * 1000.0 } else { def.mass }.max(EXPERIMENTAL_PHYSICS_CONFIG.minimum_mass_kg);
     let cog_y = def.cog.map(|c| c[1]).unwrap_or(0.0);
     let g = 9.81;
     let n = (def.axles.len() * 2).max(1) as f32;
@@ -367,10 +469,10 @@ struct Contact {
 }
 
 /// `achse_inertia_inv` where a `[newachse]` does not say (OMSI LoadFromFile: 0.002).
-pub const DEFAULT_INERTIA_INV: f32 = 0.002;
+pub const DEFAULT_INERTIA_INV: f32 = EXPERIMENTAL_PHYSICS_CONFIG.default_wheel_inertia_inverse;
 
 /// Below this speed (m/s) at the contact a tyre stands and its brake holds statically.
-const STANDING: f32 = 0.15;
+const STANDING: f32 = EXPERIMENTAL_PHYSICS_CONFIG.static_friction_speed_mps;
 
 /// One hit of the body against an obstacle.
 #[derive(Debug, Clone, Copy)]
@@ -478,4 +580,5 @@ pub struct RigidBody {
     /// Suspension model selected when this vehicle was created; the setting takes effect
     /// for a new session, not halfway through a physics step.
     pub(crate) bouncy_suspension: bool,
+    filtered_throttle: f32,
 }

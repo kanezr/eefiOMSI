@@ -199,7 +199,8 @@ impl World {
         let ground_dirs_ref: Vec<&Path> = ground_dirs.iter().map(|p| p.as_path()).collect();
         let ground_cfg = self.textures.cfg(&ground_tex, &ground_dirs_ref);
         let ground_wet = ground_cfg.wetness_kind();
-        let plain_terrain_mat = renderer.add_terrain_material(
+        let ground_snow_cover = crate::terrain_paint::snow_cover(&ground_tex, &ground_dirs_ref);
+        let plain_terrain_mat = renderer.add_terrain_material_extra(
             scene,
             ground_id,
             None,
@@ -207,6 +208,7 @@ impl World {
             ground_repeats,
             None,
             ground_wet,
+            omsi_render::MaterialExtra { snow_cover: ground_snow_cover, ..Default::default() },
         );
         // Water: the map carries its own colour in `texture/water.tga` (the stock maps use
         // an 8x8 swatch of 47, 74, 83 at three quarters opacity, so the riverbed shows
@@ -263,6 +265,7 @@ impl World {
             ground_detail,
             ground_repeats,
             ground_wet,
+            ground_snow_cover,
             water_mat,
             tree_mesh,
         });

@@ -253,7 +253,9 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 let (w, h) = (f("w", 960.0) as u32, f("h", 540.0) as u32);
                 let _ = showroom.preview(r, w, h);
                 let livery_targets = showroom.livery_targets();
-                let head = json!({ "ok": true, "busy": showroom.busy, "failed": showroom.failed(), "error": showroom.error, "moving": showroom.moving(), "painting": showroom.livery_painting(), "picture": showroom.has_picture(), "view": showroom.view.name(), "views": showroom.views(), "liveryTargets": livery_targets });
+                let aspect = w.max(1) as f32 / h.max(1) as f32;
+                let guides = showroom.livery_guides(aspect);
+                let head = json!({ "ok": true, "busy": showroom.busy, "failed": showroom.failed(), "error": showroom.error, "moving": showroom.moving(), "painting": showroom.livery_painting(), "picture": showroom.has_picture(), "view": showroom.view.name(), "views": showroom.views(), "liveryTargets": livery_targets, "guides": guides, "lightingPreset": showroom.lighting_preset_name() });
                 let new = showroom.drawn != before || req.get("force").and_then(Value::as_bool).unwrap_or(false);
                 match (new, showroom.picture()) {
                     (true, Some(tex)) => {

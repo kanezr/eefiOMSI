@@ -309,6 +309,10 @@ impl Studio {
         self.pending
     }
 
+    pub(crate) fn guide_bounds(&self) -> model::BusDims {
+        self.geom.dims
+    }
+
     pub(crate) fn hit(&self, origin: Vec3, direction: Vec3) -> Option<(Vec3, Vec3)> {
         let (index, point, normal, _) = self.geom.hit(origin, direction)?;
         let triangle = self.geom.tris.get(index)?;
@@ -560,13 +564,14 @@ impl Studio {
             "move_surface" => {
                 let id = string(data, "id")?;
                 let (point, normal) = surface_hits(data)?.into_iter().next().ok_or_else(|| "The move did not hit a paintable bus surface.".to_string())?;
+                let centre = surface_centre(point, normal, data, self.geom.dims)?;
                 let layer = self.project.layer_mut(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
                 if layer.locked {
                     return Err("Unlock this layer before moving it.".into());
                 }
                 let place = layer.kind.place_mut().ok_or_else(|| "This layer has no surface transform.".to_string())?;
                 place.side = Side::of_normal(normal);
-                place.centre = point + normal * 0.01;
+                place.centre = centre;
             }
             "set_colour" => {
                 let id = string(data, "id")?;
@@ -947,7 +952,7 @@ impl Studio {
                     let (point, normal) = surface_hits(data)?.into_iter().next().ok_or_else(|| "The move did not hit a paintable bus surface.".to_string())?;
                     let place = layer.kind.place_mut().ok_or_else(|| "This layer has no surface transform.".to_string())?;
                     let side = Side::of_normal(normal);
-                    let centre = point + normal * 0.01;
+                    let centre = surface_centre(point, normal, data, self.geom.dims)?;
                     let changed = place.side != side || place.centre != centre;
                     place.side = side;
                     place.centre = centre;
@@ -1233,6 +1238,43 @@ fn string<'a>(data: &'a Value, key: &str) -> Result<&'a str, String> {
     data.get(key).and_then(Value::as_str).ok_or_else(|| format!("Missing or invalid {key}."))
 }
 
+fn surface_centre(point: Vec3, normal: Vec3, data: &Value, dims: model::BusDims) -> Result<Vec3, String> {
+    let centre = point + normal * 0.01;
+    if !data.get("snap").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(centre);
+    }
+    let tolerance = number(data, "snapTolerance", 0.12)?.clamp(0.01, 0.5);
+    Ok(snap_surface_point(centre, normal, dims, tolerance))
+}
+
+fn snap_surface_point(mut point: Vec3, normal: Vec3, dims: model::BusDims, tolerance: f32) -> Vec3 {
+    let middle = (dims.min + dims.max) * 0.5;
+    let x_guides = [dims.min.x, middle.x, dims.max.x, f32::NAN];
+    let y_guides = [dims.min.y, middle.y, dims.max.y, f32::NAN];
+    let z_guides = [dims.min.z, middle.z, dims.max.z, dims.window.unwrap_or(f32::NAN)];
+    let abs = normal.abs();
+    if abs.x >= abs.y && abs.x >= abs.z {
+        point.y = snap_axis(point.y, y_guides, tolerance);
+        point.z = snap_axis(point.z, z_guides, tolerance);
+    } else if abs.y >= abs.z {
+        point.x = snap_axis(point.x, x_guides, tolerance);
+        point.z = snap_axis(point.z, z_guides, tolerance);
+    } else {
+        point.x = snap_axis(point.x, x_guides, tolerance);
+        point.y = snap_axis(point.y, y_guides, tolerance);
+    }
+    point
+}
+
+fn snap_axis(value: f32, guides: [f32; 4], tolerance: f32) -> f32 {
+    guides
+        .into_iter()
+        .filter(|guide| guide.is_finite())
+        .min_by(|a, b| (value - a).abs().total_cmp(&(value - b).abs()))
+        .filter(|guide| (value - guide).abs() <= tolerance)
+        .unwrap_or(value)
+}
+
 fn validated_colour(data: &Value) -> Result<String, String> {
     let colour = string(data, "colour")?;
     let rgb = model::parse_hex(colour).ok_or_else(|| "Choose a valid six-digit hex colour.".to_string())?;
@@ -1267,6 +1309,15 @@ mod tests {
         assert_eq!(number(&json!({}), "width", 2.0).unwrap(), 2.0);
         assert_eq!(number(&json!({"width": 1.5}), "width", 2.0).unwrap(), 1.5);
         assert!(number(&json!({"width": "1.5"}), "width", 2.0).is_err());
+    }
+
+    #[test]
+    fn surface_snapping_uses_bus_level_guides_within_tolerance() {
+        let dims = model::BusDims { min: Vec3::new(-1.0, -5.0, 0.0), max: Vec3::new(1.0, 5.0, 4.0), window: Some(2.5) };
+        let point = Vec3::new(-1.0, 1.05, 2.42);
+        let snapped = snap_surface_point(point, Vec3::NEG_X, dims, 0.12);
+        assert_eq!(snapped, Vec3::new(-1.0, 1.05, 2.5));
+        assert_eq!(snap_surface_point(point, Vec3::NEG_X, dims, 0.02), point);
     }
 
     #[test]
