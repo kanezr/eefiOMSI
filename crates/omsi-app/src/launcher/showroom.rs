@@ -30,6 +30,10 @@ pub struct Look {
     pub studio_project: Option<String>,
 }
 
+fn same_scene(a: &Look, b: &Look) -> bool {
+    a.bus == b.bus && a.paint == b.paint && a.map == b.map && a.root == b.root && a.studio == b.studio && a.studio_project == b.studio_project
+}
+
 struct Ready {
     look: Look,
     world: Arc<scene::World>,
@@ -345,7 +349,7 @@ impl Showroom {
             let loading = self.loading.as_ref().map(|l| &l.0);
             if shown != Some(&w) && loading != Some(&w) && self.loading.is_none() && self.failed.as_ref() != Some(&w) {
                 // only the time or weather changed: the preview does not show them
-                let same_bus = shown.map(|s| s.bus == w.bus && s.paint == w.paint && s.map == w.map && s.root == w.root && s.studio == w.studio).unwrap_or(false);
+                let same_bus = shown.map(|s| same_scene(s, &w)).unwrap_or(false);
                 if same_bus {
                     if let Some(s) = self.shown.as_mut() {
                         s.look = w.clone();
@@ -844,6 +848,20 @@ mod tests {
 
     fn look(bus: &str) -> Look {
         Look { bus: bus.into(), ..Look::default() }
+    }
+
+    #[test]
+    fn changing_the_studio_project_reloads_even_when_the_base_paint_is_the_same() {
+        let mut current = look("bus.bus");
+        current.studio = true;
+        current.paint = "Standard".into();
+        current.studio_project = Some("old-project".into());
+        let mut selected = current.clone();
+        selected.studio_project = Some("exported-project".into());
+
+        assert!(!same_scene(&current, &selected));
+        selected.studio_project = current.studio_project.clone();
+        assert!(same_scene(&current, &selected));
     }
 
     #[test]
