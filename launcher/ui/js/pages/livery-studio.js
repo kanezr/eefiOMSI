@@ -1,7 +1,7 @@
 import { html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import { set, useStore } from '../store.js';
 import { t } from '../i18n.js';
-import { Button, Input, Notice, Select } from '../ui.js';
+import { Button, Input, Notice, Select, useConfirm } from '../ui.js';
 import { BusPreview } from '../preview.js';
 import { call, onPhone } from '../api.js';
 import { choose, curBus } from '../data.js';
@@ -56,6 +56,7 @@ export function LiveryStudioPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exportMessage, setExportMessage] = useState('');
+  const [confirm, confirmDialog] = useConfirm();
   const c = s.choice;
   const bus = curBus();
 
@@ -179,7 +180,16 @@ export function LiveryStudioPage() {
         if (!active) return;
         acceptState(next);
         setExportMessage(next.export?.error || next.export?.message || '');
-        if (!next.export?.finished) timer = window.setTimeout(poll, 500);
+        if (!next.export?.finished) {
+          timer = window.setTimeout(poll, 500);
+        } else if (!next.export.error) {
+          try {
+            const vehicles = await call('vehicles');
+            set({ vehicles });
+          } catch (reason) {
+            if (active) setError(reason?.message || String(reason));
+          }
+        }
       } catch (reason) {
         if (active) {
           setError(reason?.message || String(reason));
@@ -236,6 +246,11 @@ export function LiveryStudioPage() {
     }
   };
   const exportLivery = async () => {
+    if (project?.geplaatst && !await confirm({
+      title: 'Replace exported livery?',
+      text: `This project is already exported as "${project.geplaatst.naam}". Export again to replace that livery with the current design?`,
+      yes: 'Replace livery',
+    })) return;
     setBusy(true);
     setError('');
     setExportMessage('');
@@ -549,5 +564,6 @@ export function LiveryStudioPage() {
         </div>`}
       </aside>
     </div>
+    ${confirmDialog}
   </section>`;
 }

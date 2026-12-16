@@ -865,6 +865,11 @@ impl Worker {
     pub fn start(canvases: Arc<Vec<Canvas>>, dims: BusDims) -> Result<Worker, String> {
         let (tx, jobs) = std::sync::mpsc::channel::<Job>();
         let (done, rx) = std::sync::mpsc::channel();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .thread_name(|index| format!("livery paint {index}"))
+            .build()
+            .map_err(|error| format!("could not start the livery paint workers: {error}"))?;
         std::thread::Builder::new()
             .name("livery painter".into())
             .spawn(move || {
@@ -875,28 +880,31 @@ impl Worker {
                     while let Ok(j) = jobs.try_recv() {
                         job = j;
                     }
-                    let ops = prepare(&job.layers, &job.cx, &mut cache);
-                    let mut pictures = Vec::with_capacity(canvases.len());
-                    for (ci, cv) in canvases.iter().enumerate() {
-                        let split = job.moving.map(|(layer, key)| (ops.iter().position(|p| p.layer >= layer).unwrap_or(ops.len()), key));
-                        let reuse = match (&under[ci], split) {
-                            (Some((k, count, c)), Some((at, key))) if *k == key && *count == at => Some((c.as_slice(), at)),
-                            _ => None,
-                        };
-                        if reuse.is_some() {
-                            let (rgba, _) = composite(cv, &ops, &dims, reuse, None);
-                            pictures.push(rgba);
-                        } else {
-                            let (rgba, kept) = composite(cv, &ops, &dims, None, split.map(|s| s.0));
-                            if let (Some((at, key)), Some(kept)) = (split, kept) {
-                                under[ci] = Some((key, at, kept));
+                    let result = pool.install(|| {
+                        let ops = prepare(&job.layers, &job.cx, &mut cache);
+                        let mut pictures = Vec::with_capacity(canvases.len());
+                        for (ci, cv) in canvases.iter().enumerate() {
+                            let split = job.moving.map(|(layer, key)| (ops.iter().position(|p| p.layer >= layer).unwrap_or(ops.len()), key));
+                            let reuse = match (&under[ci], split) {
+                                (Some((k, count, c)), Some((at, key))) if *k == key && *count == at => Some((c.as_slice(), at)),
+                                _ => None,
+                            };
+                            if reuse.is_some() {
+                                let (rgba, _) = composite(cv, &ops, &dims, reuse, None);
+                                pictures.push(rgba);
                             } else {
-                                under[ci] = None;
+                                let (rgba, kept) = composite(cv, &ops, &dims, None, split.map(|s| s.0));
+                                if let (Some((at, key)), Some(kept)) = (split, kept) {
+                                    under[ci] = Some((key, at, kept));
+                                } else {
+                                    under[ci] = None;
+                                }
+                                pictures.push(rgba);
                             }
-                            pictures.push(rgba);
                         }
-                    }
-                    if done.send(Done { seq: job.seq, pictures }).is_err() {
+                        Done { seq: job.seq, pictures }
+                    });
+                    if done.send(result).is_err() {
                         break;
                     }
                 }

@@ -786,35 +786,7 @@ impl Studio {
     }
 
     pub(crate) fn poll_export(&mut self) -> Result<Value, String> {
-        let mut completed = false;
-        if let Some(task) = &mut self.export {
-            loop {
-                match task.rx.try_recv() {
-                    Ok(omsi_livery::export::Msg::Progress(message, progress)) => {
-                        task.message = message;
-                        task.progress = progress.clamp(0.0, 1.0);
-                    }
-                    Ok(omsi_livery::export::Msg::Done(files)) => {
-                        self.project.placed = Some(omsi_livery::placed_after(&self.project, files));
-                        task.message = "Export complete".into();
-                        task.progress = 1.0;
-                        task.finished = true;
-                        completed = true;
-                    }
-                    Ok(omsi_livery::export::Msg::Failed(error)) => {
-                        task.message = "Export failed".into();
-                        task.finished = true;
-                        task.error = Some(error);
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        task.finished = true;
-                        task.error = Some("The livery export stopped without returning a result.".into());
-                        break;
-                    }
-                }
-            }
-        }
+        let completed = self.export.as_mut().is_some_and(|task| collect_export(task, &mut self.project));
         if completed {
             self.persist()?;
         }
@@ -995,6 +967,38 @@ impl Studio {
 
 }
 
+fn collect_export(task: &mut ExportTask, project: &mut Project) -> bool {
+    loop {
+        match task.rx.try_recv() {
+            Ok(omsi_livery::export::Msg::Progress(message, progress)) => {
+                task.message = message;
+                task.progress = progress.clamp(0.0, 1.0);
+            }
+            Ok(omsi_livery::export::Msg::Done(files)) => {
+                project.placed = Some(omsi_livery::placed_after(project, files));
+                task.message = "Export complete".into();
+                task.progress = 1.0;
+                task.finished = true;
+                return true;
+            }
+            Ok(omsi_livery::export::Msg::Failed(error)) => {
+                task.message = "Export failed".into();
+                task.finished = true;
+                task.error = Some(error);
+                return false;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                if !task.finished {
+                    task.finished = true;
+                    task.error = Some("The livery export stopped without returning a result.".into());
+                }
+                return false;
+            }
+        }
+    }
+}
+
 fn resolve_base(
     root: &Path,
     parts: &[&VehicleType],
@@ -1141,5 +1145,20 @@ mod tests {
         assert_eq!(number(&json!({}), "width", 2.0).unwrap(), 2.0);
         assert_eq!(number(&json!({"width": 1.5}), "width", 2.0).unwrap(), 1.5);
         assert!(number(&json!({"width": "1.5"}), "width", 2.0).is_err());
+    }
+
+    #[test]
+    fn a_closed_export_channel_does_not_replace_its_success_result() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(omsi_livery::export::Msg::Done(vec!["Vehicles/Bus/Texture/~LiveryStudio_0003_test.cti".into()])).unwrap();
+        drop(tx);
+        let mut task = ExportTask { rx, message: "Exporting".into(), progress: 0.9, finished: false, error: None };
+        let mut project = Project::new("project".into(), "Vehicles/Bus/bus.bus".into(), None, "now".into());
+
+        assert!(collect_export(&mut task, &mut project));
+        assert_eq!(task.message, "Export complete");
+        assert!(task.finished);
+        assert!(task.error.is_none());
+        assert_eq!(project.placed.as_ref().map(|placed| placed.nnnn), Some(3));
     }
 }

@@ -1355,10 +1355,10 @@ pub fn output_size(w: u32, h: u32) -> (u32, u32) {
 }
 
 /// The size the studio paints at while editing: the output's, halved while it is larger than
-/// 2048 on its long side (at least 256).
+/// 1024 on its long side (at least 256).
 pub fn edit_size(w: u32, h: u32) -> (u32, u32) {
     let (mut w, mut h) = (w.max(1), h.max(1));
-    while w.max(h) > 2048 && w.min(h) >= 512 {
+    while w.max(h) > 1024 && w.min(h) >= 512 {
         w /= 2;
         h /= 2;
     }
@@ -1688,9 +1688,9 @@ mod tests {
         assert_eq!(output_size(4170, 2600), (4168, 2600));
         assert_eq!(output_size(8192, 4096), (4096, 2048));
         assert_eq!(output_size(2, 2), (4, 4));
-        assert_eq!(edit_size(4096, 2048), (2048, 1024));
+        assert_eq!(edit_size(4096, 2048), (1024, 512));
         assert_eq!(edit_size(1024, 1024), (1024, 1024));
-        assert_eq!(edit_size(4096, 4096), (2048, 2048));
+        assert_eq!(edit_size(4096, 4096), (1024, 1024));
     }
 
     #[test]
