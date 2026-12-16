@@ -45,6 +45,7 @@ export function LiveryStudioPage() {
   const [shapeChoice, setShapeChoice] = useState('rechthoek');
   const [brushRadius, setBrushRadius] = useState(8);
   const imageInput = useRef();
+  const penFinishing = useRef(false);
   const [refresh, setRefresh] = useState(0);
   const [liveDraft, setLiveDraft] = useState(null);
   const [transformInput, setTransformInput] = useState(null);
@@ -136,9 +137,13 @@ export function LiveryStudioPage() {
       setRefresh((value) => value + 1);
       if (!livePending.current) setLiveDraft(null);
       setError('');
+      return next;
     });
     const settled = request
-      .catch((reason) => setError(reason?.message || String(reason)))
+      .catch((reason) => {
+        setError(reason?.message || String(reason));
+        return null;
+      })
       .finally(() => {
         liveFinishing.current = false;
         if (livePending.current && !liveFrame.current) liveFrame.current = requestAnimationFrame(sendLivePreview);
@@ -287,7 +292,9 @@ export function LiveryStudioPage() {
   };
   const rename = (name) => action('rename_project', { name });
   const activateTool = async (nextTool) => {
-    if (nextTool === 'brush' && layer?.soort !== 'penseel') {
+    const finishedPen = tool === 'pen' && nextTool !== 'pen' && penPoints.length >= 3;
+    if (finishedPen && !await finishPen()) return;
+    if (nextTool === 'brush' && (finishedPen || layer?.soort !== 'penseel')) {
       const next = await action('add_brush', { colour: fillColor });
       if (!next) return;
     }
@@ -329,44 +336,64 @@ export function LiveryStudioPage() {
     reader.readAsDataURL(file);
   };
   const finishPen = async () => {
+    if (penFinishing.current) return null;
     if (penPoints.length < 3) {
       setError('Draw at least three points on the bus to finish a pen path.');
-      return;
+      return null;
     }
-    const next = await action('pen_path', {
-      screenPoints: penPoints.map(({ x, y }) => ({ x, y })),
-      aspect: penPoints[0].aspect,
-      colour: fillColor,
-    });
-    if (next) setPenPoints([]);
+    penFinishing.current = true;
+    try {
+      const next = await finishLivePreview('pen-preview', 'pen_path', {
+        screenPoints: penPoints.map(({ x, y }) => ({ x, y })),
+        aspect: penPoints[0].aspect,
+        colour: fillColor,
+      });
+      if (next) {
+        setSelected(next.project.lagen?.at(-1)?.id || '');
+        setPenPoints([]);
+      }
+      return next;
+    } finally {
+      penFinishing.current = false;
+    }
   };
-  const paintStroke = (points, aspect) => {
+  const paintStroke = (points, aspect, finish = false) => {
     if (layer?.soort !== 'penseel') {
       setError('Add or select a brush layer before painting.');
       return;
     }
-    action('brush_stroke', {
+    const values = {
       id: layer.id,
       screenPoints: points.map(({ x, y }) => ({ x, y })),
       aspect,
       radiusCm: Number(brushRadius),
       hardness: 0.6,
       opacity: 1,
-    });
+    };
+    if (finish) finishLivePreview(layer.id, 'brush_stroke', values);
+    else queueLivePreview(layer.id, 'brush_stroke', values);
   };
-  const moveOnBus = (point) => {
+  const moveOnBus = (point, finish = false) => {
     if (!layer?.plaats) {
       setError('Select a text, image, shape, or pen layer to move it on the bus.');
       return;
     }
-    action('move_surface', { id: layer.id, screenPoints: [{ x: point.x, y: point.y }], aspect: point.aspect });
+    const values = { screenPoints: [{ x: point.x, y: point.y }], aspect: point.aspect };
+    if (finish) finishLivePreview(layer.id, 'move_surface', values);
+    else queueLivePreview(layer.id, 'move_surface', values);
   };
   const addPenPoint = (point) => {
     if (penPoints.length >= 2048) {
       setError('Pen paths can contain at most 2048 points.');
       return;
     }
-    setPenPoints((points) => points.length < 2048 ? [...points, point] : points);
+    const points = [...penPoints, point];
+    setPenPoints(points);
+    queueLivePreview('pen-preview', 'pen_path', {
+      screenPoints: points.map(({ x, y }) => ({ x, y })),
+      aspect: point.aspect,
+      colour: fillColor,
+    });
   };
   const openInGame = async () => {
     setBusy(true);

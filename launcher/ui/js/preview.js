@@ -180,6 +180,8 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
           const point = surfacePoint(e);
           surfacePoints.current = { points: [point], aspect: point.aspect };
           e.currentTarget.setPointerCapture(e.pointerId);
+          if (paintTool === 'brush') callbacks.current.onSurfaceStroke?.(surfacePoints.current.points, point.aspect, false);
+          else callbacks.current.onSurfaceMove?.(point, false);
           return;
         }
         last.current = { x: e.clientX, y: e.clientY };
@@ -193,6 +195,8 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
           const previous = points[points.length - 1];
           if (points.length < 2048 && Math.hypot((point.x - previous.x) * e.currentTarget.clientWidth, (point.y - previous.y) * e.currentTarget.clientHeight) >= 3) {
             points.push(point);
+            if (paintTool === 'brush') callbacks.current.onSurfaceStroke?.(points, surfacePoints.current.aspect, false);
+            else callbacks.current.onSurfaceMove?.(point, false);
           }
           return;
         }
@@ -210,9 +214,9 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
           const point = surfacePoint(e);
           if (paintTool === 'brush') {
             if (stroke.points.length < 2048) stroke.points.push(point);
-            callbacks.current.onSurfaceStroke?.(stroke.points, stroke.aspect);
+            callbacks.current.onSurfaceStroke?.(stroke.points, stroke.aspect, true);
           } else if (paintTool === 'move') {
-            callbacks.current.onSurfaceMove?.(point);
+            callbacks.current.onSurfaceMove?.(point, true);
           }
           return;
         }
@@ -221,6 +225,11 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         wake(true);
       }}
       onPointerCancel=${(e) => {
+        if (surfacePoints.current) {
+          const stroke = surfacePoints.current;
+          if (paintTool === 'brush') callbacks.current.onSurfaceStroke?.(stroke.points, stroke.aspect, true);
+          else if (paintTool === 'move') callbacks.current.onSurfaceMove?.(stroke.points[stroke.points.length - 1], true);
+        }
         surfacePoints.current = null;
         last.current = null;
         r.current.dragging = false;

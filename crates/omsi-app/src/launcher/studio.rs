@@ -54,6 +54,8 @@ pub(crate) struct Studio {
     history: History<Doc>,
     live_preview: Option<Doc>,
     live_preview_since: Option<u64>,
+    live_brush_stroke: Option<(String, usize)>,
+    live_pen_layer: Option<String>,
     geom: Arc<BusGeom>,
     outside: Arc<Outside>,
     canvases: Arc<Vec<Canvas>>,
@@ -268,6 +270,8 @@ impl Studio {
             history: History::default(),
             live_preview: None,
             live_preview_since: None,
+            live_brush_stroke: None,
+            live_pen_layer: None,
             geom,
             outside,
             canvases,
@@ -638,7 +642,7 @@ impl Studio {
         self.context.mirror = self.project.mirror.on.then_some(self.project.mirror.plane_x.unwrap_or(self.geom.dims.middle_x()));
         let changed = before != self.project.doc();
         if changed {
-            self.history.commit(before, &self.project.doc());
+            commit_history_change(&mut self.history, action, before, &self.project.doc());
             self.queue()?;
         }
         self.persist()?;
@@ -853,11 +857,16 @@ impl Studio {
     }
 
     fn preview_layer(&mut self, data: &Value) -> Result<Value, String> {
-        let id = string(data, "id")?;
         let property = string(data, "property")?;
+        if property == "pen_path" {
+            return self.preview_pen_path(data);
+        }
+        let id = string(data, "id")?;
         let layer_index = self.project.index_of(id).ok_or_else(|| "That layer no longer exists.".to_string())?;
         let starting = self.live_preview.is_none();
         let before = starting.then(|| self.project.doc());
+        let existing_stroke = self.live_brush_stroke.as_ref().filter(|(layer_id, _)| layer_id == id).map(|(_, index)| *index);
+        let mut active_stroke_index = None;
         let changed = {
             let layer = self.project.layers.get_mut(layer_index).ok_or_else(|| "That layer no longer exists.".to_string())?;
             if layer.locked {
@@ -914,8 +923,87 @@ impl Studio {
                     place.rotation = rotation;
                     changed
                 }
+                "brush_stroke" => {
+                    let hits = surface_hits(data)?;
+                    if hits.is_empty() {
+                        return Err("The brush stroke did not hit a paintable bus surface.".into());
+                    }
+                    let stroke = Stroke {
+                        points: hits.iter().map(|(point, _)| point.to_array()).collect(),
+                        normals: hits.iter().map(|(_, normal)| normal.to_array()).collect(),
+                        radius_cm: number(data, "radiusCm", 8.0)?.clamp(0.1, 100.0),
+                        hardness: number(data, "hardness", 0.5)?.clamp(0.0, 1.0),
+                        opacity: number(data, "opacity", 1.0)?.clamp(0.0, 1.0),
+                        erase: false,
+                    };
+                    let Kind::Brush { strokes, .. } = &mut layer.kind else {
+                        return Err("Select a brush layer before painting.".into());
+                    };
+                    let (index, changed) = update_preview_stroke(strokes, existing_stroke, stroke);
+                    active_stroke_index = Some(index);
+                    changed
+                }
+                "move_surface" => {
+                    let (point, normal) = surface_hits(data)?.into_iter().next().ok_or_else(|| "The move did not hit a paintable bus surface.".to_string())?;
+                    let place = layer.kind.place_mut().ok_or_else(|| "This layer has no surface transform.".to_string())?;
+                    let side = Side::of_normal(normal);
+                    let centre = point + normal * 0.01;
+                    let changed = place.side != side || place.centre != centre;
+                    place.side = side;
+                    place.centre = centre;
+                    changed
+                }
                 _ => return Err(format!("Unknown live layer property: {property}")),
             }
+        };
+        if let Some(index) = active_stroke_index {
+            self.live_brush_stroke = Some((id.to_string(), index));
+        }
+        if !changed {
+            return Ok(json!({ "previewing": false }));
+        }
+        if let Some(before) = before {
+            self.live_preview = Some(before);
+        }
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut key);
+        self.queue_with(Some((layer_index, key.finish())))?;
+        if starting {
+            self.live_preview_since = Some(self.sequence);
+        }
+        Ok(json!({ "previewing": true }))
+    }
+
+    fn preview_pen_path(&mut self, data: &Value) -> Result<Value, String> {
+        let hits = surface_hits(data)?;
+        if hits.len() < 3 {
+            return Ok(json!({ "previewing": false }));
+        }
+        let colour = validated_colour(data)?;
+        let (place, nodes) = path_from_hits(&hits);
+        let starting = self.live_preview.is_none();
+        let before = starting.then(|| self.project.doc());
+        let (layer_index, id, changed) = if let Some(id) = self.live_pen_layer.clone() {
+            let layer_index = self.project.index_of(&id).ok_or_else(|| "The live pen layer no longer exists.".to_string())?;
+            let layer = self.project.layers.get_mut(layer_index).ok_or_else(|| "The live pen layer no longer exists.".to_string())?;
+            if layer.locked {
+                return Err("Unlock this layer before editing it.".into());
+            }
+            let Kind::Path { nodes: current_nodes, colour: current_colour, place: current_place, .. } = &mut layer.kind else {
+                return Err("The live pen layer is no longer a path.".into());
+            };
+            let changed = *current_nodes != nodes || *current_colour != colour || *current_place != place;
+            *current_nodes = nodes;
+            *current_colour = colour;
+            *current_place = place;
+            (layer_index, id, changed)
+        } else {
+            self.require_layer_capacity()?;
+            let layer = model::layer("Pen path", Kind::Path { nodes, colour, outline: None, gradient: None, place });
+            let id = layer.id.clone();
+            self.project.layers.push(layer);
+            self.live_pen_layer = Some(id.clone());
+            (self.project.layers.len() - 1, id, true)
         };
         if !changed {
             return Ok(json!({ "previewing": false }));
@@ -935,9 +1023,13 @@ impl Studio {
     fn finish_live_preview(&mut self) -> Result<(), String> {
         let Some(before) = self.live_preview.take() else {
             self.live_preview_since = None;
+            self.live_brush_stroke = None;
+            self.live_pen_layer = None;
             return Ok(());
         };
         self.live_preview_since = None;
+        self.live_brush_stroke = None;
+        self.live_pen_layer = None;
         let after = self.project.doc();
         if before != after {
             self.history.commit(before, &after);
@@ -1008,6 +1100,12 @@ fn export_ctc_dir(ctc: &Path, root: &Path, content: &Path) -> Result<PathBuf, St
         return Err("The bus's CTC folder resolves outside the writable content directory.".into());
     }
     Ok(ctc_dir)
+}
+
+fn commit_history_change<T: Clone + PartialEq>(history: &mut History<T>, action: &str, before: T, after: &T) {
+    if !matches!(action, "undo" | "redo") {
+        history.commit(before, after);
+    }
 }
 
 fn resolve_base(
@@ -1084,6 +1182,19 @@ fn surface_hits(data: &Value) -> Result<Vec<(Vec3, Vec3)>, String> {
             Ok((point, normal.normalize()))
         })
         .collect()
+}
+
+fn update_preview_stroke(strokes: &mut Vec<Stroke>, current: Option<usize>, stroke: Stroke) -> (usize, bool) {
+    let index = current.filter(|index| *index < strokes.len()).unwrap_or(strokes.len());
+    if index == strokes.len() {
+        strokes.push(stroke);
+        (index, true)
+    } else if strokes[index] != stroke {
+        strokes[index] = stroke;
+        (index, true)
+    } else {
+        (index, false)
+    }
 }
 
 fn side(data: &Value) -> Result<Side, String> {
@@ -1194,5 +1305,51 @@ mod tests {
         let root = Path::new("game");
         let content = Path::new("content");
         assert!(export_ctc_dir(Path::new("other/Vehicles/Bus/Texture"), root, content).is_err());
+    }
+
+    #[test]
+    fn live_brush_updates_replace_the_active_stroke_instead_of_adding_another() {
+        let stroke = |x| Stroke {
+            points: vec![[x, 0.0, 0.0]],
+            normals: vec![[1.0, 0.0, 0.0]],
+            radius_cm: 8.0,
+            hardness: 0.6,
+            opacity: 1.0,
+            erase: false,
+        };
+        let mut strokes = Vec::new();
+        let (index, changed) = update_preview_stroke(&mut strokes, None, stroke(0.0));
+        assert!(changed);
+        assert_eq!(strokes.len(), 1);
+
+        let (same_index, changed) = update_preview_stroke(&mut strokes, Some(index), stroke(1.0));
+        assert!(changed);
+        assert_eq!(same_index, index);
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].points[0], [1.0, 0.0, 0.0]);
+
+        let (_, changed) = update_preview_stroke(&mut strokes, Some(index), stroke(1.0));
+        assert!(!changed);
+    }
+
+    #[test]
+    fn undo_and_redo_navigation_does_not_create_new_history_edits() {
+        let mut history: History<Vec<i32>> = History::default();
+        let mut doc = vec![1];
+        let before = doc.clone();
+        doc.push(2);
+        commit_history_change(&mut history, "add_layer", before, &doc);
+
+        assert!(history.undo(&mut doc));
+        commit_history_change(&mut history, "undo", vec![1, 2], &doc);
+        assert_eq!(doc, vec![1]);
+        assert!(!history.can_undo());
+        assert!(history.can_redo());
+
+        assert!(history.redo(&mut doc));
+        commit_history_change(&mut history, "redo", vec![1], &doc);
+        assert_eq!(doc, vec![1, 2]);
+        assert!(history.can_undo());
+        assert!(!history.can_redo());
     }
 }

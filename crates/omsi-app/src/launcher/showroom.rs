@@ -523,7 +523,10 @@ impl Showroom {
     }
 
     pub fn livery_action(&mut self, renderer: &Renderer, action: &str, data: &Value) -> Result<Value, String> {
-        let camera = if matches!(action, "brush_stroke" | "pen_path" | "move_surface") {
+        let property = data.get("property").and_then(Value::as_str).unwrap_or("");
+        let surface_action = matches!(action, "brush_stroke" | "pen_path" | "move_surface")
+            || (action == "preview_layer" && matches!(property, "brush_stroke" | "pen_path" | "move_surface"));
+        let camera = if surface_action {
             let aspect = data.get("aspect").and_then(Value::as_f64).ok_or_else(|| "Missing surface view size.".to_string())? as f32;
             if !aspect.is_finite() || !(0.1..=10.0).contains(&aspect) {
                 return Err("Invalid surface view size.".into());
@@ -544,7 +547,7 @@ impl Showroom {
             if !aspect.is_finite() || !(0.1..=10.0).contains(&aspect) {
                 return Err("Invalid surface view size.".into());
             }
-            if action == "move_surface" && points.len() != 1 {
+            if (action == "move_surface" || (action == "preview_layer" && property == "move_surface")) && points.len() != 1 {
                 return Err("Move actions require exactly one screen point.".into());
             }
             let mut hits = Vec::new();
