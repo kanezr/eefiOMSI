@@ -60,7 +60,7 @@ env_logger = "0.11"
 encoding_rs = "0.8"
 glam = "0.30"
 rayon = "1.10"
-walkdir = "2"
+walkdir = "3"
 clap = { version = "4", features = ["derive"] }
 hashbrown = "0.17"
 smallvec = "1"
