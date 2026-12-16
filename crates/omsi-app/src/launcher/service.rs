@@ -21,6 +21,13 @@ use std::time::Instant;
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
+fn studio_base_paint(requested_paint: String, project: Option<&omsi_livery::model::Project>) -> String {
+    match project {
+        Some(project) => project.start_paint.clone().unwrap_or_default(),
+        None => requested_paint,
+    }
+}
+
 /// Where an answer goes: the request's `id`, what it says, the bytes after it.
 pub(super) type Reply = Arc<dyn Fn(&Value, Value, &[u8]) + Send + Sync>;
 
@@ -143,7 +150,7 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 } else {
                     None
                 };
-                let paint = project.as_ref().and_then(|project| project.start_paint.clone()).unwrap_or(requested_paint);
+                let paint = studio_base_paint(requested_paint, project.as_ref());
                 showroom.want(Look {
                     root,
                     map: s("map"),
@@ -397,4 +404,21 @@ fn read_jpeg(r: &Renderer, tex: &wgpu::Texture, quality: u8) -> anyhow::Result<V
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality).encode(&rgb, w, h, image::ExtendedColorType::Rgb8)?;
     Ok(jpeg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_a_standard_based_export_uses_the_standard_texture_not_the_export() {
+        let project = omsi_livery::model::Project::new("project".into(), "bus.bus".into(), None, "now".into());
+        assert_eq!(studio_base_paint("My exported paint".into(), Some(&project)), "");
+    }
+
+    #[test]
+    fn reopening_a_paint_based_export_uses_its_original_paint() {
+        let project = omsi_livery::model::Project::new("project".into(), "bus.bus".into(), Some("Original paint".into()), "now".into());
+        assert_eq!(studio_base_paint("My exported paint".into(), Some(&project)), "Original paint");
+    }
 }
