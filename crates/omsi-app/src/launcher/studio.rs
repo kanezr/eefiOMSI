@@ -731,11 +731,7 @@ impl Studio {
         for source in &self.parts {
             let part = match &source.ctc {
                 Some(ctc) => {
-                    let relative = ctc.strip_prefix(&self.root).map_err(|_| format!("The bus's CTC folder is outside the game installation: {}", ctc.display()))?;
-                    let ctc_dir = content.join(relative);
-                    if !omsi_livery::export::inside(&ctc_dir, &content) {
-                        return Err("The bus's CTC folder resolves outside the writable content directory.".into());
-                    }
+                    let ctc_dir = export_ctc_dir(ctc, &self.root, &content)?;
                     output_dirs.push(ctc_dir.clone());
                     Some(omsi_livery::export::Part { ctc_dir, setvars: source.setvars.clone() })
                 }
@@ -999,6 +995,21 @@ fn collect_export(task: &mut ExportTask, project: &mut Project) -> bool {
     }
 }
 
+fn export_ctc_dir(ctc: &Path, root: &Path, content: &Path) -> Result<PathBuf, String> {
+    let ctc_dir = if omsi_livery::export::relative_to(ctc, content).is_some() {
+        ctc.to_path_buf()
+    } else {
+        let relative = omsi_livery::export::relative_to(ctc, root).ok_or_else(|| {
+            format!("The bus's CTC folder is outside both the game installation and the writable content directory: {}", ctc.display())
+        })?;
+        content.join(relative)
+    };
+    if !omsi_livery::export::inside(&ctc_dir, content) {
+        return Err("The bus's CTC folder resolves outside the writable content directory.".into());
+    }
+    Ok(ctc_dir)
+}
+
 fn resolve_base(
     root: &Path,
     parts: &[&VehicleType],
@@ -1160,5 +1171,28 @@ mod tests {
         assert!(task.finished);
         assert!(task.error.is_none());
         assert_eq!(project.placed.as_ref().map(|placed| placed.nnnn), Some(3));
+    }
+
+    #[test]
+    fn reexport_uses_a_ctc_folder_already_resolved_inside_content() {
+        let root = Path::new("C:\\OMSI 2");
+        let content = Path::new("C:\\Users\\User\\Documents\\OMSI 2");
+        let ctc = content.join("Vehicles\\Bus\\Texture");
+        assert_eq!(export_ctc_dir(&ctc, root, content).unwrap(), ctc);
+    }
+
+    #[test]
+    fn first_export_rebases_a_game_ctc_folder_into_content() {
+        let root = Path::new("C:\\OMSI 2");
+        let content = Path::new("C:\\Users\\User\\Documents\\OMSI 2");
+        let ctc = root.join("Vehicles\\Bus\\Texture");
+        assert_eq!(export_ctc_dir(&ctc, root, content).unwrap(), content.join("Vehicles\\Bus\\Texture"));
+    }
+
+    #[test]
+    fn export_rejects_a_ctc_folder_outside_game_and_content_roots() {
+        let root = Path::new("game");
+        let content = Path::new("content");
+        assert!(export_ctc_dir(Path::new("other/Vehicles/Bus/Texture"), root, content).is_err());
     }
 }

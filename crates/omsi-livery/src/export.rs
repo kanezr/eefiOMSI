@@ -64,8 +64,28 @@ const BAND: u32 = 256;
 
 /// Whether `p` lies in the content folder (and nowhere else may be written).
 pub fn inside(p: &Path, content: &Path) -> bool {
-    let norm = |p: &Path| p.components().filter(|c| !matches!(c, std::path::Component::CurDir)).collect::<PathBuf>();
-    !p.components().any(|c| matches!(c, std::path::Component::ParentDir)) && norm(p).starts_with(norm(content))
+    relative_to(p, content).is_some()
+}
+
+/// The part of `path` below `root`, allowing Windows paths to differ only in case.
+pub fn relative_to(path: &Path, root: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    if path.components().chain(root.components()).any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    let mut path = path.components().filter(|c| !matches!(c, Component::CurDir));
+    for expected in root.components().filter(|c| !matches!(c, Component::CurDir)) {
+        let actual = path.next()?;
+        #[cfg(windows)]
+        let equal = actual.as_os_str().to_string_lossy().eq_ignore_ascii_case(&expected.as_os_str().to_string_lossy());
+        #[cfg(not(windows))]
+        let equal = actual == expected;
+        if !equal {
+            return None;
+        }
+    }
+    Some(path.collect())
 }
 
 pub fn run(job: Job, tx: std::sync::mpsc::Sender<Msg>) {
@@ -544,5 +564,24 @@ mod tests {
         assert!(same_folder(&a, &b));
         assert!(!same_folder(&a, &PathBuf::from("c/Vehicles/Bus/Texture")));
         assert!(!same_folder(&a, &PathBuf::from("c/Vehicles/Bus/Texture/Werbung2")));
+    }
+
+    #[test]
+    fn content_paths_are_relative_and_parent_traversal_is_rejected() {
+        let root = Path::new("root");
+        let path = Path::new("root/Vehicles/Bus/Texture");
+        assert_eq!(relative_to(path, root), Some(PathBuf::from("Vehicles/Bus/Texture")));
+        assert!(inside(path, root));
+        assert!(relative_to(Path::new("rooted/Vehicles/Bus/Texture"), root).is_none());
+        assert!(relative_to(Path::new("root/../Outside"), root).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn content_root_matching_ignores_windows_path_case() {
+        let root = Path::new("C:\\OMSI 2\\");
+        let path = Path::new("c:\\omsi 2\\Vehicles\\Bus\\Texture");
+        assert_eq!(relative_to(path, root), Some(PathBuf::from("Vehicles\\Bus\\Texture")));
+        assert!(inside(path, root));
     }
 }
