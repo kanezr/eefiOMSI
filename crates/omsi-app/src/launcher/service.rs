@@ -132,7 +132,29 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 }
                 let _ = omsi_launcher_lib::content_dir();
                 let root = omsi_launcher_lib::root_dir().unwrap_or_default();
-                showroom.want(Look { root, map: s("map"), bus: s("bus"), paint: s("paint"), weather: s("weather"), time: f("time", 540.0) as i32, date: s("date"), studio: req.get("studio").and_then(Value::as_bool).unwrap_or(false) });
+                let bus = s("bus");
+                let requested_paint = s("paint");
+                let studio = req.get("studio").and_then(Value::as_bool).unwrap_or(false);
+                let project = if studio {
+                    omsi_livery::projects().into_iter().find(|project| {
+                        project.bus.eq_ignore_ascii_case(&bus)
+                            && project.placed.as_ref().is_some_and(|placed| placed.name.eq_ignore_ascii_case(&requested_paint))
+                    })
+                } else {
+                    None
+                };
+                let paint = project.as_ref().and_then(|project| project.start_paint.clone()).unwrap_or(requested_paint);
+                showroom.want(Look {
+                    root,
+                    map: s("map"),
+                    bus,
+                    paint,
+                    weather: s("weather"),
+                    time: f("time", 540.0) as i32,
+                    date: s("date"),
+                    studio,
+                    studio_project: project.map(|project| project.id),
+                });
                 send(&id, json!({ "ok": true }), &[]);
             }
             "orbit" => {

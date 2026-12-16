@@ -27,6 +27,7 @@ pub struct Look {
     pub time: i32,
     pub date: String,
     pub studio: bool,
+    pub studio_project: Option<String>,
 }
 
 struct Ready {
@@ -459,7 +460,17 @@ impl Showroom {
         }
         vehicle.update(1.0 / 30.0);
         let (studio, studio_error) = if r.look.studio {
-            match super::studio::Studio::new(&scene, &vehicle, &render, &trailers, r.scheme, &r.look.root, &r.look.bus, &r.look.paint) {
+            match super::studio::Studio::new(
+                &scene,
+                &vehicle,
+                &render,
+                &trailers,
+                r.scheme,
+                &r.look.root,
+                &r.look.bus,
+                &r.look.paint,
+                r.look.studio_project.as_deref(),
+            ) {
                 Ok(studio) => (Some(studio), None),
                 Err(error) => {
                     log::warn!("Livery Studio: {error}");

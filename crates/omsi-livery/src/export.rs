@@ -69,7 +69,9 @@ pub fn inside(p: &Path, content: &Path) -> bool {
 }
 
 pub fn run(job: Job, tx: std::sync::mpsc::Sender<Msg>) {
-    match write(&job, &tx) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| write(&job, &tx)))
+        .unwrap_or_else(|payload| Err(format!("The export worker panicked: {}", panic_message(payload))));
+    match result {
         Ok(files) => {
             let _ = tx.send(Msg::Done(files));
         }
@@ -78,6 +80,14 @@ pub fn run(job: Job, tx: std::sync::mpsc::Sender<Msg>) {
             let _ = tx.send(Msg::Failed(e));
         }
     }
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|message| (*message).to_string()))
+        .unwrap_or_else(|| "unknown panic".into())
 }
 
 /// Whether two folders are the same one: the models name a folder in whatever case they like

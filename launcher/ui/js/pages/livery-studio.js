@@ -382,8 +382,8 @@ export function LiveryStudioPage() {
         <h1>${t('Livery Studio')}</h1>
         <span>${busLabel(bus)}${bus.manufacturer ? ` · ${bus.manufacturer}` : ''}</span>
       </div>
-      <${Button} small icon="undo" title="Undo (Ctrl+Z)" disabled=${!studio?.canUndo || busy} onClick=${() => action('undo')} />
-      <${Button} small icon="redo" title="Redo (Ctrl+Y)" disabled=${!studio?.canRedo || busy} onClick=${() => action('redo')} />
+      <${Button} small icon="history" title="Undo (Ctrl+Z)" disabled=${!studio?.canUndo || busy} onClick=${() => action('undo')} />
+      <${Button} small icon="refresh" title="Redo (Ctrl+Y)" disabled=${!studio?.canRedo || busy} onClick=${() => action('redo')} />
       <${Button} small label="Save" disabled=${!studio || busy} onClick=${save} />
       <${Button} kind="primary" small label=${exporting ? 'Exporting…' : 'Export livery'} disabled=${!studio || busy || exporting} onClick=${exportLivery} />
     </header>
@@ -468,8 +468,9 @@ export function LiveryStudioPage() {
           <span class="muted small">${bus.manufacturer || t('Installed vehicle')}</span>
         </div>
         <label class="field">
-          <span>${t('Starting livery')}</span>
+          <span>${t('Starting livery / exported livery')}</span>
           <${Select} raw value=${c.paint} options=${paints} onChange=${(paint) => choose({ paint })} />
+          <small class="muted">${t('Choose one of your exported liveries to reopen its editable project.')}</small>
         </label>
         <label class="field">
           <span>${t('Livery name')}</span>

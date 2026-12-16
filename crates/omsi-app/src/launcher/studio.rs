@@ -80,6 +80,7 @@ impl Studio {
         root: &Path,
         bus: &str,
         paint: &str,
+        project_id: Option<&str>,
     ) -> Result<Studio, String> {
         let mut part_transforms = Vec::with_capacity(vehicle.trailers.len() + 1);
         let mut part_visibility = Vec::with_capacity(vehicle.trailers.len() + 1);
@@ -230,7 +231,19 @@ impl Studio {
             })
             .collect();
 
-        let recovered_project = matching_project(bus, paint);
+        let recovered_project = project_id
+            .and_then(|id| {
+                omsi_livery::projects()
+                    .into_iter()
+                    .find(|project| project.id == id && project.bus.eq_ignore_ascii_case(bus))
+                    .and_then(|project| {
+                        project_dir(&project.id)
+                            .ok()
+                            .and_then(|dir| omsi_livery::load_project(&dir))
+                            .or(Some((project, false)))
+                    })
+            })
+            .or_else(|| matching_project(bus, paint));
         let (project, recovered) = match recovered_project {
             Some(project) => project,
             None => {
