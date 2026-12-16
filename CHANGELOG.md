@@ -14,17 +14,22 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   behavior, and per-wheel brake forces continue to come from the vehicle's scripts.
 - **Per-axle suspension data is respected**: experimental spring and damper rates use the
   `.bus` values and script spring factors without an artificial minimum-damping override.
+- **Curb impacts are smoother**: tyre contacts roll over the rounded
+  ground envelope, and per-step contact-height changes account for wheel speed and slope to
+  avoid sudden suspension kicks.
 - **Experimental physics fallbacks are grouped in one configuration** for vehicle values
   or tyre response not supplied by the vehicle definition.
+
+**What is the goal of Improved physics?**
+- More realistic, predictable handling—not simply more bounce—using bus suspension data
+  and script-driven power and brakes. It remains an approximation.
 
 ## Fixes
 - **Forward headlights no longer spill into the dashboard as readily**: their spotlight
   origins are moved beyond the cab's conservative self-occlusion boundary.
-- **Snow leaves cobblestone and paving textures more visible**: those materials receive a
-  reduced snow overlay in both renderer paths.
-- **Experimental-physics curb impacts are smoother**: tyre contacts roll over the rounded
-  ground envelope, and per-step contact-height changes account for wheel speed and slope to
-  avoid sudden suspension kicks.
+- **Snow leaves cobblestone and paving textures more visible**: cobblestone gets a much
+  lighter overlay, detected from its texture name even when its `.cfg` uses another surface
+  ID; both renderer paths apply the material-specific reduction.
 
 ## eefiOMSI v0.3.0
 ## New
