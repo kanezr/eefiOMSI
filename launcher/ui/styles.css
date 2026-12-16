@@ -726,6 +726,13 @@ table.table { width: 100%; border-collapse: collapse; }
 .studio-kicker { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 .studio-panel .field { display: flex; flex-direction: column; gap: 6px; }
 .studio-panel .field > span { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.studio-paint-controls { display: grid; gap: 10px; }
+.studio-toggle { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12px; }
+.studio-toggle input { accent-color: var(--accent); }
+.studio-colour-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-2); font-size: 12px; }
+.studio-colour-field input { width: 42px; height: 28px; padding: 2px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-2); }
+.studio-number-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.studio-number-grid .field:last-child { grid-column: 1 / -1; }
 .studio-tip { display: grid; gap: 5px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
 .studio-tip span, .studio-next p { color: var(--muted); font-size: 12px; }
 .studio-next { display: grid; gap: 8px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line-strong); }

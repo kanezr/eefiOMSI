@@ -23,13 +23,14 @@ async function frame(args) {
 
 const VIEWS = [['outside', 'Outside view', 'bus'], ['passenger', 'Passenger view', 'users'], ['driver', "Driver's view", 'person']];
 
-export function BusPreview({ look, class: cls = '', realtime = false }) {
+export function BusPreview({ look, class: cls = '', realtime = false, onPaintTargets, refresh = 0 }) {
   const host = useRef();
   const canvas = useRef();
   const [state, setState] = useState('loading');
   // what the loop sends next: the drag and zoom gathered since the last picture
   const r = useRef({ alive: true, force: true, dx: 0, dy: 0, zoom: 1, view: null, dragging: false, easing: false, wake: null });
   const [views, setViews] = useState('outside|');
+  const paintTargets = useRef('');
 
   const wake = (force) => {
     const st = r.current;
@@ -78,6 +79,11 @@ export function BusPreview({ look, class: cls = '', realtime = false }) {
         try {
           const { head, jpeg } = await frame(args);
           if (!st.alive) break;
+          const nextPaintTargets = JSON.stringify(head.paintTargets || []);
+          if (paintTargets.current !== nextPaintTargets) {
+            paintTargets.current = nextPaintTargets;
+            onPaintTargets?.(head.paintTargets || []);
+          }
           if (jpeg && canvas.current) {
             const bmp = await createImageBitmap(jpeg);
             try {
@@ -127,6 +133,10 @@ export function BusPreview({ look, class: cls = '', realtime = false }) {
     if (!look?.bus) return;
     call('preview_look', look).then(() => wake(true));
   }, [key]);
+
+  useEffect(() => {
+    wake(true);
+  }, [refresh]);
 
   const last = useRef(null);
   const [now, can] = views.split('|');
