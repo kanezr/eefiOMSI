@@ -132,7 +132,7 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 }
                 let _ = omsi_launcher_lib::content_dir();
                 let root = omsi_launcher_lib::root_dir().unwrap_or_default();
-                showroom.want(Look { root, map: s("map"), bus: s("bus"), paint: s("paint"), weather: s("weather"), time: f("time", 540.0) as i32, date: s("date") });
+                showroom.want(Look { root, map: s("map"), bus: s("bus"), paint: s("paint"), weather: s("weather"), time: f("time", 540.0) as i32, date: s("date"), studio: req.get("studio").and_then(Value::as_bool).unwrap_or(false) });
                 send(&id, json!({ "ok": true }), &[]);
             }
             "orbit" => {
@@ -147,19 +147,41 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 showroom.auto_turn = req.get("on").and_then(Value::as_bool).unwrap_or(false);
                 send(&id, json!({ "ok": true }), &[]);
             }
-            "paint" => {
-                let target = s("target");
-                let layers = req
-                    .get("layers")
-                    .cloned()
-                    .and_then(|value| serde_json::from_value(value).ok());
-                let result = match (renderer.as_ref(), layers) {
-                    (Some(renderer), Some(layers)) => showroom.paint(renderer, &target, layers),
-                    (_, None) => Err("Invalid paint layer settings.".to_string()),
-                    (None, Some(_)) => Err("The bus preview is not ready yet.".to_string()),
+            "livery_state" => {
+                let result = showroom.livery_state();
+                match result {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_action" => {
+                let payload = req.get("data").unwrap_or(&req);
+                let action = payload.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+                let data = payload.get("data").cloned().unwrap_or_else(|| json!({}));
+                let result = match renderer.as_ref() {
+                    Some(renderer) => showroom.livery_action(renderer, &action, &data),
+                    None => Err("The bus preview is not ready yet.".to_string()),
                 };
                 match result {
-                    Ok(()) => send(&id, json!({ "ok": true }), &[]),
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_save" => {
+                match showroom.livery_save() {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_export" => {
+                match showroom.livery_export() {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_export_poll" => {
+                match showroom.livery_export_poll() {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
                     Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
                 }
             }
@@ -201,12 +223,8 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 let before = showroom.drawn;
                 let (w, h) = (f("w", 960.0) as u32, f("h", 540.0) as u32);
                 let _ = showroom.preview(r, w, h);
-                let paint_targets: Vec<Value> = showroom
-                    .paint_targets()
-                    .into_iter()
-                    .map(|(id, label)| json!({ "id": id, "label": label }))
-                    .collect();
-                let head = json!({ "ok": true, "busy": showroom.busy, "failed": showroom.failed(), "error": showroom.error, "moving": showroom.moving(), "picture": showroom.has_picture(), "view": showroom.view.name(), "views": showroom.views(), "paintTargets": paint_targets });
+                let livery_targets = showroom.livery_targets();
+                let head = json!({ "ok": true, "busy": showroom.busy, "failed": showroom.failed(), "error": showroom.error, "moving": showroom.moving(), "painting": showroom.livery_painting(), "picture": showroom.has_picture(), "view": showroom.view.name(), "views": showroom.views(), "liveryTargets": livery_targets });
                 let new = showroom.drawn != before || req.get("force").and_then(Value::as_bool).unwrap_or(false);
                 match (new, showroom.picture()) {
                     (true, Some(tex)) => {

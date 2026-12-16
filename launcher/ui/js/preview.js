@@ -23,14 +23,18 @@ async function frame(args) {
 
 const VIEWS = [['outside', 'Outside view', 'bus'], ['passenger', 'Passenger view', 'users'], ['driver', "Driver's view", 'person']];
 
-export function BusPreview({ look, class: cls = '', realtime = false, onPaintTargets, refresh = 0 }) {
+export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTargets, onReady, onError, refresh = 0 }) {
   const host = useRef();
   const canvas = useRef();
   const [state, setState] = useState('loading');
   // what the loop sends next: the drag and zoom gathered since the last picture
   const r = useRef({ alive: true, force: true, dx: 0, dy: 0, zoom: 1, view: null, dragging: false, easing: false, wake: null });
   const [views, setViews] = useState('outside|');
-  const paintTargets = useRef('');
+  const liveryTargets = useRef('');
+  const studioReady = useRef(false);
+  const previewError = useRef('');
+  const callbacks = useRef({});
+  callbacks.current = { onLiveryTargets, onReady, onError };
 
   const wake = (force) => {
     const st = r.current;
@@ -79,10 +83,20 @@ export function BusPreview({ look, class: cls = '', realtime = false, onPaintTar
         try {
           const { head, jpeg } = await frame(args);
           if (!st.alive) break;
-          const nextPaintTargets = JSON.stringify(head.paintTargets || []);
-          if (paintTargets.current !== nextPaintTargets) {
-            paintTargets.current = nextPaintTargets;
-            onPaintTargets?.(head.paintTargets || []);
+          if (head.error && previewError.current !== head.error) {
+            previewError.current = head.error;
+            callbacks.current.onError?.(head.error);
+          } else if (!head.error) {
+            previewError.current = '';
+          }
+          const nextLiveryTargets = JSON.stringify(head.liveryTargets || []);
+          if (liveryTargets.current !== nextLiveryTargets) {
+            liveryTargets.current = nextLiveryTargets;
+            callbacks.current.onLiveryTargets?.(head.liveryTargets || []);
+          }
+          if (look?.studio && head.picture && !head.busy && !studioReady.current) {
+            studioReady.current = true;
+            callbacks.current.onReady?.();
           }
           if (jpeg && canvas.current) {
             const bmp = await createImageBitmap(jpeg);
@@ -103,7 +117,7 @@ export function BusPreview({ look, class: cls = '', realtime = false, onPaintTar
           const nextState = head.failed || head.ok === false ? 'failed' : head.picture ? (head.busy ? 'switching' : 'ok') : 'loading';
           setState((old) => old === nextState ? old : nextState);
           st.easing = !!head.moving;
-          more = head.ok !== false && !head.failed && (head.busy || head.moving || !head.picture);
+          more = head.ok !== false && !head.failed && (head.busy || head.moving || head.painting || !head.picture);
           if (!more && soft && !st.dragging) st.force = true;
         } catch {
           setState('failed');
@@ -131,6 +145,8 @@ export function BusPreview({ look, class: cls = '', realtime = false, onPaintTar
   const key = JSON.stringify(look);
   useEffect(() => {
     if (!look?.bus) return;
+    studioReady.current = false;
+    liveryTargets.current = '';
     call('preview_look', look).then(() => wake(true));
   }, [key]);
 

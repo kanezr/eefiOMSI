@@ -12,6 +12,7 @@
 use super::super::*;
 use glam::DVec3;
 use omsi_render::{Camera, Lighting, Renderer, Scene};
+use serde_json::Value;
 use std::sync::mpsc::{channel, Receiver};
 
 /// What the showroom shows.
@@ -25,6 +26,7 @@ pub struct Look {
     /// Minutes of the day, and the date.
     pub time: i32,
     pub date: String,
+    pub studio: bool,
 }
 
 struct Ready {
@@ -43,7 +45,8 @@ struct Shown {
     vehicle: Option<omsi_sim::VehicleInstance>,
     render: Option<scene::VehicleRender>,
     trailers: Vec<scene::VehicleRender>,
-    paint_targets: Vec<super::livery::PaintTarget>,
+    studio: Option<super::studio::Studio>,
+    studio_error: Option<String>,
     /// Centre and size of the bus (its bounding box).
     centre: glam::Vec3,
     length: f32,
@@ -341,7 +344,7 @@ impl Showroom {
             let loading = self.loading.as_ref().map(|l| &l.0);
             if shown != Some(&w) && loading != Some(&w) && self.loading.is_none() && self.failed.as_ref() != Some(&w) {
                 // only the time or weather changed: the preview does not show them
-                let same_bus = shown.map(|s| s.bus == w.bus && s.paint == w.paint && s.map == w.map && s.root == w.root).unwrap_or(false);
+                let same_bus = shown.map(|s| s.bus == w.bus && s.paint == w.paint && s.map == w.map && s.root == w.root && s.studio == w.studio).unwrap_or(false);
                 if same_bus {
                     if let Some(s) = self.shown.as_mut() {
                         s.look = w.clone();
@@ -352,6 +355,15 @@ impl Showroom {
             }
         }
         self.busy = self.loading.is_some();
+        if let Some(shown) = self.shown.as_mut() {
+            if let Some(studio) = shown.studio.as_mut() {
+                match studio.apply_completed(renderer, &mut shown.scene) {
+                    Ok(true) => self.dirty = true,
+                    Ok(false) => {}
+                    Err(error) => shown.studio_error = Some(error),
+                }
+            }
+        }
         // camera
         self.idle += dt;
         if self.auto_turn && self.view == PreviewView::Outside && self.idle > 4.0 {
@@ -440,20 +452,23 @@ impl Showroom {
         vehicle.position = DVec3::ZERO;
         vehicle.heading = 0.0;
         let render = world.add_vehicle(renderer, &mut scene, &r.vt, r.scheme);
-        let paint_targets = super::livery::attach_targets(
-            renderer,
-            &mut scene,
-            &r.vt,
-            &render,
-            r.scheme,
-            &r.look.root,
-        );
         let trailers: Vec<scene::VehicleRender> = vehicle.trailers.iter().map(|t| world.add_vehicle_part(renderer, &mut scene, &t.ty, r.scheme.filter(|i| *i < t.ty.paint_schemes.len()), &render)).collect();
         vehicle.init_text_textures(&mut world.fonts.lock(), &|p| omsi_texture::decode_file(p).ok().map(|i| (i.width, i.height, i.rgba)));
         for t in vehicle.trailers.iter_mut() {
             t.init_text_textures(&mut world.fonts.lock(), &|p| omsi_texture::decode_file(p).ok().map(|i| (i.width, i.height, i.rgba)));
         }
         vehicle.update(1.0 / 30.0);
+        let (studio, studio_error) = if r.look.studio {
+            match super::studio::Studio::new(&scene, &vehicle, &render, &trailers, r.scheme, &r.look.root, &r.look.bus, &r.look.paint) {
+                Ok(studio) => (Some(studio), None),
+                Err(error) => {
+                    log::warn!("Livery Studio: {error}");
+                    (None, Some(error))
+                }
+            }
+        } else {
+            (None, None)
+        };
         // the bus's size from its bounding box (with the rear section behind it)
         let bb = r.vt.def.bounding_box.unwrap_or([2.5, 12.0, 3.0, 0.0, 0.0, 1.5]);
         let mut length = bb[1];
@@ -469,40 +484,62 @@ impl Showroom {
         let lighting = lighting_for(&args, &weather, &sky);
         log::info!("showroom: {} ({} meshes, {:.1} m long) placed in {:.2} s", r.look.bus, render.instances.len(), length, t0.elapsed().as_secs_f64());
         let _ = std::fs::remove_file(placing_mark());
-        Shown { look: r.look, scene, world: Some(world), vehicle: Some(vehicle), render: Some(render), trailers, paint_targets, centre, length, weather, lighting }
+        Shown { look: r.look, scene, world: Some(world), vehicle: Some(vehicle), render: Some(render), trailers, studio, studio_error, centre, length, weather, lighting }
     }
 
-    pub fn paint_targets(&self) -> Vec<(&str, &str)> {
+    pub fn livery_targets(&self) -> Vec<Value> {
         self.shown
             .as_ref()
-            .map(|shown| {
-                shown
-                    .paint_targets
-                    .iter()
-                    .map(|target| (target.id.as_str(), target.label.as_str()))
-                    .collect()
-            })
+            .and_then(|shown| shown.studio.as_ref())
+            .map(super::studio::Studio::targets)
             .unwrap_or_default()
     }
 
-    pub fn paint(
-        &mut self,
-        renderer: &Renderer,
-        target_id: &str,
-        layers: super::livery::PaintLayers,
-    ) -> Result<(), String> {
-        let shown = self
-            .shown
-            .as_mut()
-            .ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
-        let target = shown
-            .paint_targets
-            .iter_mut()
-            .find(|target| target.id == target_id)
-            .ok_or_else(|| "That paint target is no longer available.".to_string())?;
-        target.apply(renderer, &mut shown.scene, layers)?;
+    pub fn livery_painting(&self) -> bool {
+        self.shown.as_ref().and_then(|shown| shown.studio.as_ref()).is_some_and(super::studio::Studio::painting)
+    }
+
+    pub fn livery_state(&self) -> Result<Value, String> {
+        let shown = self.shown.as_ref().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        if let Some(error) = &shown.studio_error {
+            return Err(error.clone());
+        }
+        shown.studio.as_ref().map(super::studio::Studio::state).ok_or_else(|| "Open the Livery Studio to edit this bus.".into())
+    }
+
+    pub fn livery_action(&mut self, renderer: &Renderer, action: &str, data: &Value) -> Result<Value, String> {
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        let studio = shown.studio.as_mut().ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to edit this bus.".into()))?;
+        let state = studio.action(renderer, &mut shown.scene, action, data)?;
         self.dirty = true;
-        Ok(())
+        Ok(state)
+    }
+
+    pub fn livery_save(&mut self) -> Result<Value, String> {
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        shown
+            .studio
+            .as_mut()
+            .ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to save this bus.".into()))?
+            .save()
+    }
+
+    pub fn livery_export(&mut self) -> Result<Value, String> {
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        shown
+            .studio
+            .as_mut()
+            .ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to export this bus.".into()))?
+            .start_export()
+    }
+
+    pub fn livery_export_poll(&mut self) -> Result<Value, String> {
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        shown
+            .studio
+            .as_mut()
+            .ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to export this bus.".into()))?
+            .poll_export()
     }
 
     /// The picture of the bus at `w` x `h` pixels, drawn again when something changed.

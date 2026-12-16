@@ -8,9 +8,9 @@
 //! read the way the navigator reads it.
 
 mod key_actions;
-mod livery;
 mod pads;
 mod service;
+mod studio;
 pub(crate) mod showroom;
 pub(crate) use service::run as run_service;
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]

@@ -523,8 +523,8 @@ fn notes_save(key: String, text: String) -> Answer {
 
 /// What the bus preview shows: the bus, its paint, and the map, weather, time and date that
 /// light it.
-fn preview_look(p: &dyn Platform, bus: String, paint: String, map: String, weather: String, time: i32, date: String) -> Answer {
-    p.renderer(json!({ "cmd": "look", "bus": bus, "paint": paint, "map": map, "weather": weather, "time": time, "date": date }), Duration::from_secs(10))?;
+fn preview_look(p: &dyn Platform, bus: String, paint: String, map: String, weather: String, time: i32, date: String, studio: bool) -> Answer {
+    p.renderer(json!({ "cmd": "look", "bus": bus, "paint": paint, "map": map, "weather": weather, "time": time, "date": date, "studio": studio }), Duration::from_secs(10))?;
     Ok(json!(true))
 }
 
@@ -534,20 +534,33 @@ fn preview_warm(p: &dyn Platform) -> Answer {
     Ok(json!(true))
 }
 
-/// Apply editable colour and stripe layers to one of the preview bus's CTC textures.
-fn preview_paint(p: &dyn Platform, target: String, layers: Value) -> Answer {
-    let (head, _) = p.renderer(
-        json!({ "cmd": "paint", "target": target, "layers": layers }),
-        Duration::from_secs(10),
-    )?;
+/// Send a livery-studio command to the showroom's crate-backed document.
+fn livery_command(p: &dyn Platform, command: &str, data: Value) -> Answer {
+    let (head, _) = p.renderer(json!({ "cmd": command, "data": data }), Duration::from_secs(30))?;
     if head.get("ok").and_then(Value::as_bool) == Some(false) {
         return Err(head
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("Could not update the livery preview.")
+            .unwrap_or("The livery studio request failed.")
             .to_string());
     }
-    Ok(json!(true))
+    Ok(head.get("state").cloned().unwrap_or_else(|| json!(true)))
+}
+
+fn livery_action(p: &dyn Platform, action: String, data: Value) -> Answer {
+    livery_command(p, "livery_action", json!({ "action": action, "data": data }))
+}
+
+fn livery_save(p: &dyn Platform) -> Answer {
+    livery_command(p, "livery_save", json!({}))
+}
+
+fn livery_export(p: &dyn Platform) -> Answer {
+    livery_command(p, "livery_export", json!({}))
+}
+
+fn livery_export_poll(p: &dyn Platform) -> Answer {
+    livery_command(p, "livery_export_poll", json!({}))
 }
 
 /// The preview's next picture at `w` x `h`, after turning it by a drag (`dx`, `dy` pixels) and
@@ -746,9 +759,13 @@ pub fn call(cmd: &str, args: &Value, p: &dyn Platform) -> Answer {
         "favourites_save" => favourites_save(arg::<Vec<String>>(args, "list")?),
         "notes_get" => notes_get(),
         "notes_save" => notes_save(arg::<String>(args, "key")?, arg::<String>(args, "text")?),
-        "preview_look" => preview_look(p, arg::<String>(args, "bus")?, arg::<String>(args, "paint")?, arg::<String>(args, "map")?, arg::<String>(args, "weather")?, arg::<i32>(args, "time")?, arg::<String>(args, "date")?),
+        "preview_look" => preview_look(p, arg::<String>(args, "bus")?, arg::<String>(args, "paint")?, arg::<String>(args, "map")?, arg::<String>(args, "weather")?, arg::<i32>(args, "time")?, arg::<String>(args, "date")?, args.get("studio").and_then(Value::as_bool).unwrap_or(false)),
         "preview_warm" => preview_warm(p),
-        "preview_paint" => preview_paint(p, arg::<String>(args, "target")?, arg::<Value>(args, "layers")?),
+        "livery_state" => livery_command(p, "livery_state", json!({})),
+        "livery_action" => livery_action(p, arg::<String>(args, "action")?, arg::<Value>(args, "data")?),
+        "livery_save" => livery_save(p),
+        "livery_export" => livery_export(p),
+        "livery_export_poll" => livery_export_poll(p),
         "route_map" => route_map(p, arg::<String>(args, "map")?, arg::<String>(args, "date")?, arg::<String>(args, "trip")?, arg(args, "surface")?),
         "keyboard_actions" => keyboard_actions(p, json!({ "lang": arg::<Option<String>>(args, "lang")?, "actions": arg::<Option<Vec<String>>>(args, "actions")?, "vehicles": arg::<Option<Vec<String>>>(args, "vehicles")?, "catalog": arg::<Option<bool>>(args, "catalog")?, "scan": arg::<Option<bool>>(args, "scan")?, "have": arg::<Option<String>>(args, "have")? })),
         "controllers_load" => controllers(p, "load", json!({}), 20),

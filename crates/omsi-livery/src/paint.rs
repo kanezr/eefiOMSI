@@ -862,7 +862,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(canvases: Arc<Vec<Canvas>>, dims: BusDims) -> Worker {
+    pub fn start(canvases: Arc<Vec<Canvas>>, dims: BusDims) -> Result<Worker, String> {
         let (tx, jobs) = std::sync::mpsc::channel::<Job>();
         let (done, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -901,12 +901,12 @@ impl Worker {
                     }
                 }
             })
-            .ok();
-        Worker { tx, rx }
+            .map_err(|error| format!("could not start the livery painter: {error}"))?;
+        Ok(Worker { tx, rx })
     }
 
-    pub fn send(&self, job: Job) {
-        let _ = self.tx.send(job);
+    pub fn send(&self, job: Job) -> Result<(), String> {
+        self.tx.send(job).map_err(|error| format!("could not send a livery paint job: {error}"))
     }
 }
 
