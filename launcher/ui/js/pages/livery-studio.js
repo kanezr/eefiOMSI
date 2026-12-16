@@ -54,9 +54,9 @@ export function LiveryStudioPage() {
 
   const acceptState = (next) => {
     setStudio(next);
-    setProjectName(next?.project?.name || '');
-    if (!next?.project?.layers?.some((layer) => layer.id === selected)) {
-      setSelected(next?.project?.layers?.at(-1)?.id || '');
+    setProjectName(next?.project?.naam || '');
+    if (!next?.project?.lagen?.some((layer) => layer.id === selected)) {
+      setSelected(next?.project?.lagen?.at(-1)?.id || '');
     }
   };
   const loadState = async () => {
@@ -73,7 +73,7 @@ export function LiveryStudioPage() {
     try {
       const next = await call('livery_action', { action: name, data });
       acceptState(next);
-      if (['add_fill', 'add_stripe', 'add_text', 'add_shape', 'add_brush', 'add_image', 'pen_path'].includes(name)) setSelected(next.project.layers.at(-1)?.id || '');
+      if (['add_fill', 'add_stripe', 'add_text', 'add_shape', 'add_brush', 'add_image', 'pen_path'].includes(name)) setSelected(next.project.lagen?.at(-1)?.id || '');
       setRefresh((value) => value + 1);
       return next;
     } catch (reason) {
@@ -132,7 +132,7 @@ export function LiveryStudioPage() {
   const paints = [['', bus.default_paint ? `${t('Standard')} (${bus.default_paint})` : t('Standard')], ...bus.paints.map((paint) => [paint, paint])];
   const look = { bus: bus.file, paint: c.paint, map: c.map, weather: '', time: 12 * 60, date: c.date, studio: true };
   const project = studio?.project;
-  const layers = project?.layers || [];
+  const layers = project?.lagen || [];
   const layer = layers.find((item) => item.id === selected);
   const paintLayer = layer && ['zone', 'strook', 'tekst', 'vorm', 'pad', 'penseel'].includes(layer.soort);
   const place = layer?.plaats;
@@ -260,7 +260,7 @@ export function LiveryStudioPage() {
     try {
       const vehicles = await call('vehicles');
       set({ vehicles });
-      choose({ paint: project.name });
+      choose({ paint: project.naam });
       set({ page: 'drive' });
     } catch (reason) {
       setError(reason?.message || String(reason));
@@ -372,7 +372,7 @@ export function LiveryStudioPage() {
           <span>${t('Livery name')}</span>
           <${Input} value=${projectName} placeholder="Name shown in game" disabled=${!studio || busy} onInput=${setProjectName} onBlur=${() => {
             const name = projectName;
-            if (name !== (project?.name || '')) rename(name);
+            if (name !== (project?.naam || '')) rename(name);
           }} />
         </label>
         ${layer && html`<div class="studio-selected-layer">
