@@ -70,6 +70,37 @@ fn remember_screen(window: &tauri::Window) {
     }
 }
 
+/// Wait outside the UI process for every game session to finish, then reopen the launcher.
+fn reopen_after_game(pid: u32) -> Result<(), String> {
+    if pid == 0 {
+        return Err("invalid game process id".into());
+    }
+    let started = std::time::Instant::now();
+    let mut observed = false;
+    loop {
+        let instances = omsi_launcher_lib::instances::list();
+        observed |= instances.iter().any(|i| i.pid == pid);
+        let any_running = instances.iter().any(|i| i.running);
+        let launched_running = instances.iter().any(|i| i.pid == pid && i.running);
+        if observed && !launched_running && !any_running {
+            break;
+        }
+        if !observed
+            && started.elapsed() >= std::time::Duration::from_secs(60)
+            && omsi_launcher_lib::instances::process_start(pid).is_none()
+            && !any_running
+        {
+            omsi_launcher_lib::log_to_file(&format!("launcher watcher: game {pid} was not registered; reopening after it exited"));
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    let executable = std::env::current_exe().map_err(|e| format!("finding launcher executable: {e}"))?;
+    std::process::Command::new(&executable).spawn().map_err(|e| format!("reopening {}: {e}", executable.display()))?;
+    omsi_launcher_lib::log_to_file(&format!("launcher watcher: reopened after game {pid} and all running games ended"));
+    Ok(())
+}
+
 fn main() {
     // A panic ends the launcher with code 101, and on Windows it has no console to say why:
     // the start guard only saw "ended on an error before its first frames" (#2574). Its
@@ -90,6 +121,15 @@ fn main() {
     omsi_cfg::migrate_legacy_data_dir();
     omsi_launcher_lib::adopt_own_inputs();
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--reopen-after-game") {
+        let result = args.get(2).and_then(|p| p.parse::<u32>().ok()).ok_or_else(|| "missing or invalid game process id".to_string()).and_then(reopen_after_game);
+        if let Err(e) = result {
+            omsi_launcher_lib::log_to_file(&format!("launcher watcher: {e}"));
+            eprintln!("launcher watcher: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // (the terminal commands of the old launcher binary work here too)
     if args.get(1).is_some_and(|a| a == "--cli") {
         let cmd = args.get(2).cloned().unwrap_or_default();

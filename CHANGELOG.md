@@ -23,6 +23,9 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   beams for all lit vehicles (including the player's bus), with independent visibility ranges
   for lights and the far sun-shadow cascade. Automatic defaults preserve the existing ranges.
   Enabling beams for all traffic can cost performance.
+- **Close the desktop launcher while playing**: a General setting fully exits the launcher
+  after starting a game and reopens it after all running game sessions end. A small background
+  watcher waits for the game to close.
 - **Model-declared in-cockpit GPS screens**: `[navigatortexture]` lets bus models show the
   navigator's route map on a powered cockpit display, independently of the HUD navigator.
   See [docs/NAVIGATORTEXTURE.md](docs/NAVIGATORTEXTURE.md) (has not been tested, if it works).

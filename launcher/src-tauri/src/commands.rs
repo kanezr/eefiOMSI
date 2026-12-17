@@ -31,10 +31,41 @@ impl omsi_launcher_api::Platform for Window {
     fn emit(&self, event: &str, payload: Value) {
         let _ = self.0.emit(event, payload);
     }
-    /// The window stays where it is while the game runs (it is the player's to close or
-    /// minimise): a launcher that vanished at every start looked as if it had closed.
-    fn launched(&self) {
+    /// The window normally stays available during play; the optional close-and-reopen
+    /// setting starts a small watcher before exiting the desktop launcher.
+    fn launched(&self, pid: u32) {
         crate::service::release();
+        let close_while_running = match core::get_settings() {
+            Ok(settings) => settings.get("close_launcher_while_game_runs").and_then(Value::as_bool).unwrap_or(false),
+            Err(e) => {
+                core::log_to_file(&format!("launcher: could not read close-while-playing setting: {e}"));
+                false
+            }
+        };
+        if !close_while_running {
+            return;
+        }
+        let executable = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(e) => {
+                core::log_to_file(&format!("launcher: could not find its executable for the game-exit watcher: {e}"));
+                return;
+            }
+        };
+        let watcher = std::process::Command::new(&executable)
+            .arg("--reopen-after-game")
+            .arg(pid.to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match watcher {
+            Ok(_) => {
+                core::log_to_file(&format!("launcher: closing until game {pid} and other running games exit"));
+                self.0.exit(0);
+            }
+            Err(e) => core::log_to_file(&format!("launcher: could not start the game-exit watcher: {e}")),
+        }
     }
     fn before_update(&self) {
         crate::service::release();

@@ -88,6 +88,8 @@ export async function selftest() {
   const lightingSettings = ['shadow_distance', 'light_distance', 'vehicle_spotlights'];
   check('lighting controls in Graphics tab', lightingSettings.every((key) => graphicsRows.some((row) => row.key === key)));
   check('lighting controls in graphics profiles', lightingSettings.every((key) => GRAPHICS_PROFILE_KEYS.includes(key)));
+  const generalRows = SETTINGS_TABS.find((x) => x.id === 'general').cols.flatMap((col) => col.rows);
+  check('close launcher option in General', generalRows.some((row) => row.key === 'close_launcher_while_game_runs'));
   const layout = remembered('launcher_layout', 'bigmap');
   for (const [other] of LAUNCHER_LAYOUTS) {
     const before = errors.length;

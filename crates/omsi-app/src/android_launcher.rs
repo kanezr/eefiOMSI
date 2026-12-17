@@ -54,7 +54,7 @@ impl omsi_launcher_api::Platform for Phone {
     fn emit(&self, event: &str, payload: Value) {
         bridge("emit", &[event, &payload.to_string()]);
     }
-    fn launched(&self) {
+    fn launched(&self, _pid: u32) {
         bridge("launched", &[]);
     }
     fn renderer(&self, req: Value, wait: Duration) -> Result<(Value, Vec<u8>), String> {

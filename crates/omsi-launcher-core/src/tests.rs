@@ -64,6 +64,18 @@ fn the_games_options_survive_a_save() {
 }
 
 #[test]
+fn close_launcher_while_game_runs_round_trips() {
+    assert_eq!(settings_from_text(None)["close_launcher_while_game_runs"], json!(false));
+    for (value, enabled) in [("0", false), ("1", true)] {
+        let settings = settings_from_text(Some(&format!("close_launcher_while_game_runs={value}\n")));
+        assert_eq!(settings["close_launcher_while_game_runs"], json!(enabled));
+        let saved = settings_to_text(&settings, Some("close_launcher_while_game_runs=0\nclose_launcher_while_game_runs=0\n"));
+        assert_eq!(saved.lines().filter(|line| line.starts_with("close_launcher_while_game_runs=")).count(), 1);
+        assert_eq!(settings_from_text(Some(&saved))["close_launcher_while_game_runs"], json!(enabled));
+    }
+}
+
+#[test]
 fn removed_presence_setting_is_ignored_and_dropped_on_save() {
     let defaults = settings_from_text(None);
     assert!(defaults.get("presence").is_none());

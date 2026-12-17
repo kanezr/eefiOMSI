@@ -24,7 +24,7 @@ pub trait Platform: Send + Sync {
     /// Tell the page something (`vehicles-progress` ...).
     fn emit(&self, _event: &str, _payload: Value) {}
     /// A game was started from the page.
-    fn launched(&self) {}
+    fn launched(&self, _pid: u32) {}
     /// The game's renderer, for the bus preview and the city map: the launcher service's
     /// request and its answer (see `omsi-app`'s `launcher::service`).
     fn renderer(&self, req: Value, wait: Duration) -> Result<(Value, Vec<u8>), String>;
@@ -415,7 +415,7 @@ fn launch(p: &dyn Platform, duty: Value) -> Answer {
     let d: core::Duty = serde_json::from_value(duty).map_err(err)?;
     let launched = core::launch(&d).map_err(err)?;
     core::log_to_file(&format!("game {}: {}", launched.pid, launched.command));
-    p.launched();
+    p.launched(launched.pid);
     to_json(launched)
 }
 
