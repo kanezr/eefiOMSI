@@ -245,6 +245,8 @@ pub struct RenderOptions {
     pub anisotropy: u16,
     /// Sun shadow map size per cascade (1024, 2048, 4096).
     pub shadow_size: u32,
+    /// Far sun-shadow cascade range in metres; 0 preserves the renderer's default range.
+    pub shadow_distance: f32,
     /// Screen-space ambient occlusion.
     pub ssao: bool,
     /// The 3D picture of the window drawn at this fraction of its size and scaled up
@@ -303,6 +305,7 @@ impl Default for RenderOptions {
             msaa: MSAA,
             anisotropy: 8,
             shadow_size: SHADOW_SIZE,
+            shadow_distance: 0.0,
             ssao: true,
             render_scale: 0.0,
             compress_textures: true,

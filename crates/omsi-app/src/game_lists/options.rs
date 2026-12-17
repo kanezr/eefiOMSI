@@ -368,6 +368,7 @@ pub(super) fn toggle_now(app: &App, id: &str) -> Option<bool> {
         "nav_3d" => app.menus.navigator.as_ref().map_or(s.nav_3d, |n| n.show_3d),
         "nav_widget" => app.menus.navigator.as_ref().map_or(s.nav_widget, |n| n.widget),
         "shadows" => s.shadows,
+        "vehicle_spotlights" => s.vehicle_spotlights,
         "head" => s.head_movement,
         "cam_smooth" => s.driverview_smooth,
         "coll_objects" => s.collision_objects,
@@ -682,6 +683,10 @@ fn toggle_set_graphics_and_controls(app: &mut App, id: &str, on: bool, bit: Stri
         "ssao" => {
             app.settings.ssao = on;
             Some(("ssao", bit))
+        }
+        "vehicle_spotlights" => {
+            app.settings.vehicle_spotlights = on;
+            Some(("vehicle_spotlights", bit))
         }
         "detail_textures" => {
             app.settings.detail_textures = on;

@@ -40,6 +40,14 @@ pub(crate) fn cascade_matrix(sun: Vec3, cam_rel: Vec3, range: f32, texels: u32) 
     proj * view
 }
 
+fn far_shadow_range(distance: f32) -> f32 {
+    if distance.is_finite() && distance > 0.0 {
+        distance.max(SHADOW_RANGE)
+    } else {
+        SHADOW_RANGE_FAR
+    }
+}
+
 /// A window frame's place in the cycle of the shadow cascades' redraws (the frames counted
 /// in `ShadowRes::shadow_near_cache`): the near cascade on even frames, the far one on
 /// every other odd frame, so that every frame draws one of them at most - with the sky
@@ -110,15 +118,17 @@ impl Renderer {
         let light_view_proj_close = shared_xr_shadows
             .map(|(_, _, _, _, close)| close)
             .unwrap_or_else(|| light_matrix(SHADOW_RANGE_CLOSE, self.options.shadow_size.min(SHADOW_CLOSE_MAX)));
-        // The far cascade (700 m, metre-sized texels) is drawn every 4th frame (one of the
+        // The far cascade (700 m by default, metre-sized texels) is drawn every 4th frame (one of the
         // frames that keep the near cascade, see `ShadowPhase`), or at once
         // when the camera has left the middle of the one drawn, the sun has moved or the
         // render origin has jumped (its matrix is relative to that). Drawn every frame it
         // was 0.6 ms of GPU time for a picture that hardly changes; a car in it is a few
         // texels, and a tile streamed in waits three frames at most for its shadow.
-        let far_wanted = light_matrix(SHADOW_RANGE_FAR, self.options.shadow_size);
+        let far_range = far_shadow_range(self.options.shadow_distance);
+        let far_wanted = light_matrix(far_range, self.options.shadow_size);
         let (far_m, far_age, far_origin, far_sun) = self.shadows.shadow_far_cache.get();
-        let far_moved = (far_m.project_point3(cam_rel) - far_wanted.project_point3(cam_rel)).length() > 0.12;
+        let far_moved = (far_m.project_point3(cam_rel) - far_wanted.project_point3(cam_rel)).length() > 0.12
+            || far_m != far_wanted;
         let redraw_far = draw_shadows
             && (phase.far_due()
                 || far_age >= 3
@@ -191,7 +201,8 @@ impl Renderer {
             if d <= radius { f32::MAX } else { 2.0 * radius / (d.max(0.01) * lod_fov) }
         };
         let active = [draw_shadows && redraw_near, draw_shadows && redraw_far, draw_shadows];
-        let boxes = [(SHADOW_RANGE, light_view_proj, 0.4f32), (SHADOW_RANGE_FAR, light_view_proj_far, 6.0), (SHADOW_RANGE_CLOSE, light_view_proj_close, 0.1)];
+        let far_range = far_shadow_range(self.options.shadow_distance);
+        let boxes = [(SHADOW_RANGE, light_view_proj, 0.4f32), (far_range, light_view_proj_far, 6.0), (SHADOW_RANGE_CLOSE, light_view_proj_close, 0.1)];
         // (the precipitation's roof map: what stands over the ground round the camera)
         let precip_box = sh.precip;
         let dbg_shadow = f.env.debug_shadow;
@@ -421,6 +432,13 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_distance_keeps_the_default_or_uses_the_selected_range() {
+        assert_eq!(far_shadow_range(0.0), SHADOW_RANGE_FAR);
+        assert_eq!(far_shadow_range(f32::NAN), SHADOW_RANGE_FAR);
+        assert_eq!(far_shadow_range(300.0), 300.0);
+    }
 
     /// The near cascade every other frame, the far one every fourth, never together.
     #[test]

@@ -85,6 +85,8 @@ pub(crate) struct People<'a> {
 pub(crate) struct ViewSync<'a> {
     /// The traffic, with the scenery state that holds its lamps' scripts.
     pub(crate) traffic: Option<(&'a mut Traffic, &'a mut omsi_sim::scenery::SceneryState)>,
+    /// How far behind the simulation pose the traffic is drawn this frame (seconds).
+    pub(crate) traffic_behind: f32,
     pub(crate) people: Option<People<'a>>,
     /// Only what the simulation's next tick needs (the traffic's parked cars and released
     /// renders), not the picture: a tick that is not the frame's last (`SimTicks::view_due`).
@@ -94,17 +96,23 @@ pub(crate) struct ViewSync<'a> {
 impl<'a> ViewSync<'a> {
     /// The traffic alone.
     pub(crate) fn traffic(traffic: &'a mut Traffic, scenery: &'a mut omsi_sim::scenery::SceneryState) -> ViewSync<'a> {
-        ViewSync { traffic: Some((traffic, scenery)), people: None, world_only: false }
+        ViewSync { traffic: Some((traffic, scenery)), traffic_behind: 0.0, people: None, world_only: false }
     }
 
     /// The people alone (see [`People`]).
     pub(crate) fn people(humans: &'a mut Humans, bus: Option<&'a VehicleInstance>, camera: DVec3) -> ViewSync<'a> {
-        ViewSync { traffic: None, people: Some(People { humans, bus, camera }), world_only: false }
+        ViewSync { traffic: None, traffic_behind: 0.0, people: Some(People { humans, bus, camera }), world_only: false }
     }
 
     /// Only what the next tick needs (see `world_only`) when `world_only`.
     pub(crate) fn world_only(mut self, world_only: bool) -> ViewSync<'a> {
         self.world_only = world_only;
+        self
+    }
+
+    /// Use the same delayed interpolation for traffic models and their lights.
+    pub(crate) fn traffic_behind(mut self, behind: f32) -> ViewSync<'a> {
+        self.traffic_behind = behind;
         self
     }
 }
@@ -119,7 +127,7 @@ pub(crate) fn sync(what: ViewSync<'_>, view: &mut SimView, world: &World, render
         if what.world_only {
             t.sync_world(&mut view.traffic, world, renderer, scene);
         } else {
-            t.sync(&mut view.traffic, world, scenery, renderer, scene);
+            t.sync(&mut view.traffic, world, scenery, renderer, scene, what.traffic_behind);
         }
     }
     if what.world_only {

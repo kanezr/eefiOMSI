@@ -19,6 +19,10 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   night/street lighting.
 
 ## New
+- **Vehicle headlight spotlights and separate light and shadow distances**: optional directional
+  beams for all lit vehicles (including the player's bus), with independent visibility ranges
+  for lights and the far sun-shadow cascade. Automatic defaults preserve the existing ranges.
+  Enabling beams for all traffic can cost performance.
 - **Model-declared in-cockpit GPS screens**: `[navigatortexture]` lets bus models show the
   navigator's route map on a powered cockpit display, independently of the HUD navigator.
   See [docs/NAVIGATORTEXTURE.md](docs/NAVIGATORTEXTURE.md) (has not been tested, if it works).
@@ -42,6 +46,14 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   and script-driven power and brakes. It remains an approximation.
 
 ## Fixes
+- **AI vehicle lights stay aligned with their bodies**: traffic rendering and light collection
+  now use the same delayed interpolation, preventing moving light sources from appearing
+  ahead of the vehicle or flickering.
+- **Night lights no longer pop at their distance limits**: roadside/map lights, traffic
+  signals, scripted scenery glows, vehicle lamps and emissive effects fade smoothly toward
+  their culling ranges. Unseen AI vehicle lights now remain eligible through the supplemental
+  headlight-beam range (up to 200 m in darkness), instead of being cut off at 120 m before
+  their fade could take effect.
 - **Vanilla and Vanilla+ clouds sit higher**: the cloud cone is raised and flattened without
   turning it into a hard-edged layer; weather data is unchanged.
 - **Water reflections are less twitchy**: gentler, longer water waves and a slightly rougher

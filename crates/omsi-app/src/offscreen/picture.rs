@@ -199,7 +199,21 @@ impl Offscreen<'_> {
         } = *self;
         {
             let vehicles = steps::light_vehicles(player_ref.as_ref(), traffic.as_ref(), remotes_off);
-            world_lights(renderer, world, scene, weather, daylight, camera.position, &vehicles, &settings.vehicle_smoke, player_ref.is_some());
+            world_lights(
+                renderer,
+                world,
+                scene,
+                weather,
+                daylight,
+                camera.position,
+                &vehicles,
+                &settings.vehicle_smoke,
+                player_ref.is_some(),
+                lights::LightOptions {
+                    distance: settings.light_distance,
+                    vehicle_spotlights: settings.vehicle_spotlights,
+                },
+            );
             let (kind, rate) = precip_of(weather);
             let mut rn = rain::Rain::new();
             rn.set(kind, rate, world.settings.rain_quality());

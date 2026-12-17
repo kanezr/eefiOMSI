@@ -85,6 +85,10 @@ pub(super) fn lights(cx: LightsCx, dt: f32, daylight: omsi_sim::Daylight, behind
             w, scene, &daylight, cam.position, &vehicles, cone,
             lights::VehicleSmoke::from_setting(&cx.common.settings.vehicle_smoke),
             cx.player.player.is_some(),
+            lights::LightOptions {
+                distance: cx.common.settings.light_distance,
+                vehicle_spotlights: cx.common.settings.vehicle_spotlights,
+            },
         );
         cx.gfx.gfx.sim_view.people.append_cigarette_smoke(scene);
         drop(vehicles);

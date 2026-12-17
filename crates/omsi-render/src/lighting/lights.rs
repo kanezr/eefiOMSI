@@ -160,6 +160,8 @@ pub struct Corona {
     pub color: [f32; 3],
     /// 0..2 (a `[light_enh_2]` fading variable of 2 is double brightness).
     pub brightness: f32,
+    /// Distance-based visibility, kept separate from the source's scripted brightness.
+    pub visibility: f32,
     /// Facing direction (zero = omnidirectional) and cosine of the visibility half-cone
     /// (the outer cone: where it begins to be seen).
     pub direction: Vec3,
@@ -197,6 +199,7 @@ impl Default for Corona {
             size: 0.1,
             color: [1.0; 3],
             brightness: 0.0,
+            visibility: 1.0,
             direction: Vec3::ZERO,
             cone_cos: -1.0,
             inner_cos: -2.0,
@@ -691,7 +694,7 @@ impl Renderer {
             (o, h, bb)
         });
         let late = |c: &Corona| cab.as_ref().is_some_and(|b| point_in_vehicle_box(c.position, b));
-        let mut order: Vec<(bool, &Corona)> = scene.coronas.iter().filter(|c| c.brightness > 0.001).map(|c| (late(c), c)).collect();
+        let mut order: Vec<(bool, &Corona)> = scene.coronas.iter().filter(|c| c.brightness * c.visibility > 0.001).map(|c| (late(c), c)).collect();
         order.sort_by_key(|(l, c)| (*l, c.texture));
         let mut runs: Vec<(u16, u32, u32, bool)> = Vec::new();
         for (k, &(l, c)) in order.iter().enumerate() {
@@ -712,11 +715,11 @@ impl Renderer {
                 // (a raindrop's streak keeps its own level; a snowflake, -3, is scaled as a
                 // light's corona is, as it always was in the classic picture)
                 let b = if (c.cone_cos < -1.5 && c.cone_cos > -2.5) || c.beam || c.halo {
-                    c.brightness
+                    c.brightness * c.visibility
                 } else {
                     // the original: ((1 - ambient)^2 + 0.8) 0.6 times the light's
                     // brightness (the shader takes the viewing angle and clamps it to 1)
-                    c.brightness * (night * night + 0.8) * 0.6
+                    c.brightness * c.visibility * (night * night + 0.8) * 0.6
                 };
                 GpuCorona {
                     pos: p.to_array(),

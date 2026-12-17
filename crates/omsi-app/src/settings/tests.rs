@@ -385,3 +385,46 @@ fn vehicle_smoke_setting_round_trips_through_game_and_launcher() {
     assert_eq!(Settings::from_text("vehicle_smoke=unknown\n").vehicle_smoke, "all");
     assert_eq!(Settings::from_text("vehicle_smoke=PLAYER_ONLY\n").vehicle_smoke, "player");
 }
+
+#[test]
+fn lighting_ranges_and_vehicle_spotlights_round_trip_through_game_and_launcher() {
+    let defaults = Settings::default();
+    assert_eq!(
+        (defaults.light_distance, defaults.shadow_distance, defaults.vehicle_spotlights),
+        (0.0, 0.0, false)
+    );
+    for (light_distance, shadow_distance, spotlights) in [(0, 0, false), (1200, 900, true)] {
+        let text = format!(
+            "light_distance={light_distance}\nshadow_distance={shadow_distance}\nvehicle_spotlights={}\n",
+            spotlights as u8
+        );
+        let settings = Settings::from_text(&text);
+        assert_eq!(
+            (settings.light_distance, settings.shadow_distance, settings.vehicle_spotlights),
+            (light_distance as f32, shadow_distance as f32, spotlights)
+        );
+        let saved = settings.to_text();
+        let restored = Settings::from_text(&saved);
+        assert_eq!(
+            (restored.light_distance, restored.shadow_distance, restored.vehicle_spotlights),
+            (settings.light_distance, settings.shadow_distance, settings.vehicle_spotlights)
+        );
+
+        let mut launcher = omsi_launcher_lib::settings_from_text(None);
+        launcher["light_distance"] = serde_json::json!(light_distance.to_string());
+        launcher["shadow_distance"] = serde_json::json!(shadow_distance.to_string());
+        launcher["vehicle_spotlights"] = serde_json::json!(spotlights);
+        let saved = omsi_launcher_lib::settings_to_text(&launcher, Some("light_distance=600\n"));
+        assert_eq!(saved.lines().filter(|line| line.starts_with("light_distance=")).count(), 1);
+        let from_launcher = Settings::from_text(&saved);
+        assert_eq!(
+            (from_launcher.light_distance, from_launcher.shadow_distance, from_launcher.vehicle_spotlights),
+            (settings.light_distance, settings.shadow_distance, settings.vehicle_spotlights)
+        );
+    }
+    assert_eq!(Settings::from_text("light_distance=NaN\nshadow_distance=2000\n").light_distance, 0.0);
+    assert_eq!(Settings::from_text("shadow_distance=2000\n").shadow_distance, 1500.0);
+    assert!(omsi_launcher_lib::GRAPHICS_PROFILE_KEYS.contains(&"light_distance"));
+    assert!(omsi_launcher_lib::GRAPHICS_PROFILE_KEYS.contains(&"shadow_distance"));
+    assert!(omsi_launcher_lib::GRAPHICS_PROFILE_KEYS.contains(&"vehicle_spotlights"));
+}
