@@ -3,9 +3,8 @@
 // textures and every part, under the chosen time and weather.
 //
 // One request a picture, and the drag and the wheel ride along with it, so a turn costs one
-// round trip. Nothing is asked while nothing moves or the window is hidden; moving
-// pictures are capped at 30 per second to leave room for the launcher's interface. The
-// dedicated studio can opt into a 60 fps, lower-resolution interaction mode.
+// round trip. Nothing is asked while nothing moves or the window is hidden. Normal previews
+// target 30 fps; Drive and Studio opt into a 60 fps full-resolution interaction mode.
 
 import { html, useEffect, useRef, useState } from '../vendor/preact-htm.js';
 import { call, on } from './api.js';
@@ -107,15 +106,12 @@ export function BusPreview({ look, class: cls = '', realtime = false, onLiveryTa
         const height = el?.clientHeight || 360;
         const dpr = window.devicePixelRatio || 1;
         const soft = st.dragging || st.easing || st.painting;
-        const studioInteraction = look?.studio && soft;
         const k = realtime
-          ? studioInteraction
-            ? Math.min(1, 800 / width, 500 / height)
-            : Math.min(2048 / width, 2048 / height)
+          ? Math.min(2048 / width, 1280 / height)
           : Math.min(dpr, 2);
         const w = Math.max(64, Math.round(width * k));
         const h = Math.max(64, Math.round(height * k));
-        const quality = realtime ? (studioInteraction ? 50 : 85) : (soft ? 70 : 90);
+        const quality = realtime ? (soft ? 50 : 85) : (soft ? 70 : 90);
         const args = { w, h, force: st.force, dx: st.dx, dy: st.dy, zoom: st.zoom, quality, view: st.view };
         st.view = null;
         st.dx = st.dy = 0;

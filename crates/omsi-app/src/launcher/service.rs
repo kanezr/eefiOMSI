@@ -124,6 +124,7 @@ impl InProcess {
 fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
     let send = |id: &Value, head: Value, body: &[u8]| reply(id, head, body);
     let mut renderer: Option<Renderer> = None;
+    let mut readback: Option<PreviewReadback> = None;
     let mut quality = Quality::now();
     let mut showroom = Showroom::new();
     let pads = super::pads::Pads::start(super::pads::paths());
@@ -136,6 +137,7 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
             "look" => {
                 if showroom.follow(&mut quality, true) {
                     renderer = None;
+                    readback = None;
                 }
                 let _ = omsi_launcher_lib::content_dir();
                 let root = omsi_launcher_lib::root_dir().unwrap_or_default();
@@ -235,6 +237,7 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 }
                 if showroom.follow(&mut quality, false) {
                     renderer = None;
+                    readback = None;
                 }
                 if renderer.is_none() {
                     match open_renderer(quality.options) {
@@ -261,8 +264,16 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                     (true, Some(tex)) => {
                         // (lighter while it turns: the still picture after it is the sharp one)
                         let quality = f("quality", 90.0).clamp(40.0, 95.0) as u8;
-                        let jpeg = read_jpeg(r, tex, quality).unwrap_or_default();
-                        send(&id, head, &jpeg);
+                        match read_jpeg(r, tex, quality, &mut readback) {
+                            Ok(jpeg) => send(&id, head, &jpeg),
+                            Err(error) => {
+                                log::error!("launcher preview readback failed: {error:#}");
+                                let mut failed = head;
+                                failed["ok"] = json!(false);
+                                failed["error"] = json!(format!("Could not encode the bus preview: {error:#}"));
+                                send(&id, failed, &[]);
+                            }
+                        }
                     }
                     _ => send(&id, head, &[]),
                 }
@@ -373,36 +384,67 @@ fn open_renderer(options: omsi_render::RenderOptions) -> anyhow::Result<Renderer
     Ok(r)
 }
 
-/// The picture read back from the graphics card, as a JPEG.
-fn read_jpeg(r: &Renderer, tex: &wgpu::Texture, quality: u8) -> anyhow::Result<Vec<u8>> {
+struct PreviewReadback {
+    width: u32,
+    height: u32,
+    row: u32,
+    buffer: wgpu::Buffer,
+}
+
+/// Read the picture back into a reusable staging buffer and encode it as a JPEG.
+fn read_jpeg(r: &Renderer, tex: &wgpu::Texture, quality: u8, readback: &mut Option<PreviewReadback>) -> anyhow::Result<Vec<u8>> {
     let (w, h) = (tex.width(), tex.height());
     let row = (w * 4).div_ceil(256) * 256;
-    let buf = r.device.create_buffer(&wgpu::BufferDescriptor { label: Some("preview readback"), size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+    if readback.as_ref().map(|b| (b.width, b.height)) != Some((w, h)) {
+        *readback = Some(PreviewReadback {
+            width: w,
+            height: h,
+            row,
+            buffer: r.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("preview readback"),
+                size: (row * h) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+        });
+    }
+    let staging = readback.as_mut().expect("preview readback buffer was initialized");
     let mut enc = r.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("preview readback") });
     enc.copy_texture_to_buffer(
         tex.as_image_copy(),
-        wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
+        wgpu::TexelCopyBufferInfo { buffer: &staging.buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(staging.row), rows_per_image: Some(h) } },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
-    r.queue.submit([enc.finish()]);
-    let slice = buf.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    omsi_render::wait_gpu(&r.device, None).ok();
+    let submission = r.queue.submit([enc.finish()]);
+    let slice = staging.buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| { let _ = tx.send(result); });
+    omsi_render::wait_gpu(&r.device, Some(submission)).map_err(|error| anyhow::anyhow!("preview GPU readback wait failed: {error:?}"))?;
+    rx.recv().map_err(|_| anyhow::anyhow!("preview GPU readback callback was dropped"))?
+        .map_err(|error| anyhow::anyhow!("preview GPU readback mapping failed: {error:?}"))?;
     let data = slice.get_mapped_range();
     let bgra = matches!(tex.format(), wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
-    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for y in 0..h as usize {
-        let line = &data[y * row as usize..y * row as usize + w as usize * 4];
-        for p in line.chunks_exact(4) {
-            if bgra {
-                rgb.extend_from_slice(&[p[2], p[1], p[0]]);
-            } else {
-                rgb.extend_from_slice(&p[..3]);
-            }
-        }
+    let mut rgb = vec![0; (w * h * 3) as usize];
+    let source_rows: Vec<_> = (0..h as usize)
+        .map(|y| &data[y * staging.row as usize..y * staging.row as usize + w as usize * 4])
+        .collect();
+    {
+        use rayon::prelude::*;
+        rgb.par_chunks_mut(w as usize * 3)
+            .zip(source_rows.par_iter())
+            .for_each(|(output, source)| {
+                for (pixel, output) in source.chunks_exact(4).zip(output.chunks_exact_mut(3)) {
+                    if bgra {
+                        output.copy_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+                    } else {
+                        output.copy_from_slice(&pixel[..3]);
+                    }
+                }
+            });
     }
+    drop(source_rows);
     drop(data);
-    buf.unmap();
+    staging.buffer.unmap();
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality).encode(&rgb, w, h, image::ExtendedColorType::Rgb8)?;
     Ok(jpeg)
