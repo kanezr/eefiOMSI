@@ -189,6 +189,21 @@ impl GpuCache {
         self.take_texture_slot(renderer, scene, id)
     }
 
+    pub(super) fn add_script_slot(&mut self, renderer: &Renderer, scene: &mut Scene, model: &omsi_model::Model, index: usize) -> TextureId {
+        let (w, h) = model.script_textures[index];
+        let (w, h) = (w.max(1) as u32, h.max(1) as u32);
+        if model.script_texture_drawn_by_game(index) {
+            let id = renderer.add_render_texture(scene, w, h);
+            let id = self.take_texture_slot(renderer, scene, id);
+            if !renderer.clear_texture(scene, id, wgpu::Color::BLACK) {
+                log::warn!("navigator texture {id} could not be initialized to black");
+            }
+            id
+        } else {
+            self.add_blank(renderer, scene, w, h)
+        }
+    }
+
     /// A transparent dynamic text texture with a full mip chain. Text textures are often
     /// viewed much smaller than their authored pixel size; without lower levels the sampler
     /// minifies level zero directly and thin glyph strokes break into unstable pixels.

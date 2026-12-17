@@ -18,6 +18,11 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **Showroom lighting presets** make it easier to check paint under studio, daylight and
   night/street lighting.
 
+## New
+- **Model-declared in-cockpit GPS screens**: `[navigatortexture]` lets bus models show the
+  navigator's route map on a powered cockpit display, independently of the HUD navigator.
+  See [docs/NAVIGATORTEXTURE.md](docs/NAVIGATORTEXTURE.md) (has not been tested, if it works).
+
 ## Improved physics (still experimental)
 - **Tyre forces respond progressively to slip**: longitudinal slip ratio and lateral slip
   angle determine grip, with combined forces limited by the tyre friction circle. Wheel
@@ -37,8 +42,8 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   and script-driven power and brakes. It remains an approximation.
 
 ## Fixes
-- **Clouds sit higher in default fair weather**: the fallback cumulus base is 1,000 m;
-  cloud heights specified by weather files are unchanged.
+- **Vanilla and Vanilla+ clouds sit higher**: the cloud cone is raised and flattened without
+  turning it into a hard-edged layer; weather data is unchanged.
 - **Water reflections are less twitchy**: gentler, longer water waves and a slightly rougher
   water surface soften reflection changes; puddle reflections are filtered more broadly.
 - **Forward headlights no longer spill into the dashboard as readily**: their spotlight

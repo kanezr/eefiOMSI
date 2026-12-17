@@ -27,15 +27,71 @@ pub(super) fn solid_and_ghost(v: &[Vertex], ghost: f32) -> (Vec<Vertex>, Vec<Ver
     (solid, faint)
 }
 
+const PANEL_POINTS_WIDE: f32 = 360.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PanelLook {
+    pub scale: f32,
+    pub radius: f32,
+    pub fade: f32,
+    pub backdrop: f32,
+    pub grip: bool,
+    pub schedule: bool,
+    pub clear: wgpu::Color,
+}
+
+impl PanelLook {
+    pub(super) fn hud(nav: &Navigator, width: f32) -> PanelLook {
+        let scale = width / PANEL_POINTS_WIDE;
+        PanelLook {
+            scale,
+            radius: (14.0 * scale).max(10.0),
+            fade: nav.shown,
+            backdrop: if nav.cockpit_display { nav.opacity } else { omsi_ui::theme::backdrop(nav.opacity).min(1.0) },
+            grip: nav.widget,
+            schedule: nav.schedule,
+            clear: wgpu::Color::TRANSPARENT,
+        }
+    }
+
+    pub(super) fn screen(size: (u32, u32), points_high: f32) -> PanelLook {
+        let scale = (size.0 as f32 / PANEL_POINTS_WIDE).min(size.1 as f32 / points_high);
+        PanelLook { scale, radius: 0.0, fade: 1.0, backdrop: 1.0, grip: false, schedule: false, clear: wgpu::Color::BLACK }
+    }
+}
+
 impl Navigator {
-    pub(super) fn draw(&mut self, renderer: &Renderer, target: &wgpu::TextureView, size: (u32, u32), map_h: f32, f: &NavFrame) {
+    pub(super) fn ensure_gpu(&mut self, renderer: &Renderer) {
+        if self.gpu.is_none() {
+            self.gpu = Some(Gpu::with_depth(&renderer.device, renderer.format(), map_samples(), self.atlas.size));
+        }
+    }
+
+    pub(super) fn pace(&mut self) {
+        let now = std::time::Instant::now();
+        if let Some(dt) = self.last_frame.replace(now).map(|t| (now - t).as_secs_f32()).filter(|dt| *dt < 0.1) {
+            self.frame_dt += (dt - self.frame_dt) * ease(dt, 0.5) as f32;
+        }
+        self.draw_every = draw_every(self.draw_every, self.frame_dt);
+    }
+
+    pub(super) fn stop_list_height(&self, scale: f32, stops: usize, enabled: bool) -> f32 {
+        if enabled { (stops.clamp(1, 5) as f32 * 22.0 + 12.0) * scale } else { 0.0 }
+    }
+
+    pub(super) fn below_map(&self, scale: f32, stops: usize, schedule: bool) -> f32 {
+        self.place_row_height(scale) + self.stop_list_height(scale, stops, schedule)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw(&mut self, renderer: &Renderer, target: &wgpu::TextureView, size: (u32, u32), map_h: f32, look: &PanelLook, beside: Option<&mut omsi_ui::Attachments>, f: &NavFrame) {
         let (pw, ph) = (size.0 as f32, size.1 as f32);
-        let s = pw / 360.0;
+        let s = look.scale;
         let wd = words(f.language);
         let pal = *style::palette(self.light);
         self.atlas.begin_frame();
         let panel = Rect::new(0.0, 0.0, pw, ph);
-        let radius = (14.0 * s).max(10.0);
+        let radius = look.radius;
         let map = Rect::new(0.0, 0.0, pw, map_h);
         let vp = [map.x, map.y, map.w, map.h];
 
@@ -167,10 +223,10 @@ impl Navigator {
         let loc_h = self.place_row_height(s);
         self.draw_place_row(&mut ui, Rect::new(0.0, map.bottom(), pw, loc_h), 10.0 * s, s);
         self.draw_cards(&mut ui, f, &wd, net, map, s, &pal);
-        if self.schedule {
+        if look.schedule {
             self.draw_schedule(&mut ui, f, Rect::new(0.0, map.bottom() + loc_h, pw, ph - map.bottom() - loc_h), s, &pal);
         }
-        if self.widget {
+        if look.grip {
             // the corner to pull for another size
             let c = Vec2::new(pw - 7.0 * s, ph - 7.0 * s);
             for k in 0..3 {
@@ -198,10 +254,10 @@ impl Navigator {
         let (icon_n, icon_tex) = self.place.upload(gpu, device, queue, 16, &icon_verts);
         gpu.upload_atlas(queue, &mut self.atlas);
         let flat = Layer::flat(clip_panel, radius, 1.0);
-        let backdrop = Layer::flat(clip_panel, radius, if self.cockpit_display { self.opacity } else { omsi_ui::theme::backdrop(self.opacity).min(1.0) });
+        let backdrop = Layer::flat(clip_panel, radius, look.backdrop);
         let mut layers = [flat, map_layer, map_layer.with_shadow(), depth_layer, depth_layer, backdrop];
         for l in layers.iter_mut() {
-            l.opacity *= self.shown;
+            l.opacity *= look.fade;
         }
         let solid_n = self.roads.as_ref().map_or(0, |r| r.houses[1] as u32);
         let three = self.show_3d;
@@ -223,7 +279,10 @@ impl Navigator {
             Draw { buffer: 2, range: n_ui_start..all.len() as u32, layer: 0, texture: 0 },
         ]);
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("navigator") });
-        gpu.render(device, queue, &mut enc, target, size, Some(wgpu::Color::TRANSPARENT), &layers, &draws);
+        match beside {
+            Some(attachments) => gpu.render_with(attachments, device, queue, &mut enc, target, size, Some(look.clear), &layers, &draws),
+            None => gpu.render(device, queue, &mut enc, target, size, Some(look.clear), &layers, &draws),
+        }
         queue.submit([enc.finish()]);
     }
 
