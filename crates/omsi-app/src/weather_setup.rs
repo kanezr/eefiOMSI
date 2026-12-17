@@ -12,6 +12,8 @@ pub(crate) use omsi_weather::conditions::{
     cloud_drift_at, cloud_drift_step, initial_wetness, precip_of, road_wetness, street_condition,
 };
 
+const FAIR_WEATHER_CLOUD_BASE_M: f32 = 1000.0;
+
 /// Weather from `--weather`, else the clear-sky default.
 pub(crate) fn load_weather(args: &Args) -> omsi_content::weather::Weather {
     load_weather_run(args).0
@@ -96,7 +98,7 @@ fn load_chosen_weather(args: &Args) -> omsi_content::weather::Weather {
                 && args.session_settings.clouds
                 && w.clouds.0.trim().starts_with("-1")
             {
-                w.clouds = ("Cumulus 1".into(), 100.0);
+                w.clouds = ("Cumulus 1".into(), FAIR_WEATHER_CLOUD_BASE_M);
             }
             // the vehicles' {init} reads the temperature
             omsi_sim::host::set_ambient_weather(w.temp.0, w.temp.1);

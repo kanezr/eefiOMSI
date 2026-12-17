@@ -332,7 +332,7 @@ fn shade_enhanced(in: FsIn, puddle_weight: ptr<function, vec2<f32>>, capture: bo
         // water: a dielectric of 2 % at normal incidence, nearly a mirror where it is seen
         // flat, smooth but for its waves
         f0 = vec3<f32>(0.02);
-        rough = 0.06;
+        rough = 0.12;
         metal = 0.0;
     }
     // --- a PBR set beside the diffuse texture (`foo_n.png`, `foo_r` / `_m` / `_ao` or

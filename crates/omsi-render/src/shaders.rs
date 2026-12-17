@@ -49,6 +49,6 @@ mod tests {
     fn assembled_shaders_match_their_fingerprints() {
         let (scene, enhanced) = (super::SCENE.replace("\r\n", "\n"), super::ENHANCED.replace("\r\n", "\n"));
         assert_eq!((scene.len(), fnv1a(&scene)), (124_925, 0x8144_3027_8dec_1211));
-        assert_eq!((enhanced.len(), fnv1a(&enhanced)), (88_387, 0xab53_3dd8_3e91_1ec6));
+        assert_eq!((enhanced.len(), fnv1a(&enhanced)), (88_412, 0xed9c_e166_4f3b_9177));
     }
 }

@@ -6,6 +6,18 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 
 ## eefiOMSI v0.4.0
 
+## Livery Studio
+- **Create and edit bus liveries in a live 3D showroom** from the launcher. Painting and
+  decal movement update on the bus as you work, with a layer stack for fills, stripes,
+  text, images, shapes, brush strokes and pen paths.
+- **Save editable projects and reopen exported liveries** to continue changing them.
+  Export bakes the design at the bus's original texture resolution into the repaint format
+  the game already loads, so the finished livery is available in-game.
+- **Bus guides and optional snapping** help align decals to the centre, window and level
+  lines, and the bus's bounds; the snap distance is adjustable.
+- **Showroom lighting presets** make it easier to check paint under studio, daylight and
+  night/street lighting.
+
 ## Improved physics (still experimental)
 - **Tyre forces respond progressively to slip**: longitudinal slip ratio and lateral slip
   angle determine grip, with combined forces limited by the tyre friction circle. Wheel
@@ -25,6 +37,10 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   and script-driven power and brakes. It remains an approximation.
 
 ## Fixes
+- **Clouds sit higher in default fair weather**: the fallback cumulus base is 1,000 m;
+  cloud heights specified by weather files are unchanged.
+- **Water reflections are less twitchy**: gentler, longer water waves and a slightly rougher
+  water surface soften reflection changes; puddle reflections are filtered more broadly.
 - **Forward headlights no longer spill into the dashboard as readily**: their spotlight
   origins are moved beyond the cab's conservative self-occlusion boundary.
 - **Snow leaves cobblestone and paving textures more visible**: cobblestone gets a much

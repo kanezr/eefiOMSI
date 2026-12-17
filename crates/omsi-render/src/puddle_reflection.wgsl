@@ -236,8 +236,9 @@ fn filter_reflection(px: vec2<i32>, axis: vec2<i32>) -> vec4<f32> {
     let kernel = array<f32, 5>(1.0, 4.0, 6.0, 4.0, 1.0);
     var sum = vec3<f32>(0.0);
     var total = 0.0;
-    // (Enhanced blurs wider: a puddle on asphalt is no mirror, its picture is soft)
-    let step = select(1, 3, p.vehicle_info.w > 0.5);
+    // Puddle reflections are screen-space and can shift between nearby pixels as the camera
+    // moves. Blur across a few trace pixels in every mode; Enhanced remains softer still.
+    let step = select(2, 3, p.vehicle_info.w > 0.5);
     for (var i = -2; i <= 2; i++) {
         let q = clamp(px + axis * i * step, vec2<i32>(0), size - vec2<i32>(1));
         let r = textureLoad(t_trace, q, 0);
