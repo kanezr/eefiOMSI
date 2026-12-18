@@ -15,9 +15,14 @@ fn demo_library() -> PathBuf {
     }
     assert!(cmd.status().unwrap().success(), "building the demo plugin");
     let name = format!("{}omsi_demo_plugin{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
-    // the test binary is target/<profile>/deps/…; the library sits in target/<profile>
+    // Cargo may place the cdylib beside the test binary or in its profile directory.
     let exe = std::env::current_exe().unwrap();
-    exe.parent().unwrap().parent().unwrap().join(name)
+    let deps = exe.parent().unwrap();
+    let profile = deps.parent().unwrap();
+    [profile.join(&name), deps.join(&name)]
+        .into_iter()
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("Cargo built the demo plugin, but {name} was not found in {profile:?} or {deps:?}"))
 }
 
 /// A plugins folder with the demo as `Demo\demo.dll`, listed in `Demo\demo.opl`.
