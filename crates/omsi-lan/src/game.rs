@@ -155,12 +155,6 @@ pub struct RemoteVehicle {
     texture_subscription: Option<(u64, u32, u32)>,
 }
 
-impl crate::voice::RemoteBuses for LanGame {
-    fn remote_bus(&self, id: u32) -> Option<DVec3> {
-        self.remotes.get(&id).map(|r| r.vehicle().position)
-    }
-}
-
 impl RemoteVehicle {
     /// The LAN player's vehicle as it is drawn here.
     pub fn vehicle(&self) -> &omsi_sim::VehicleInstance {
@@ -330,8 +324,6 @@ pub struct LanInput<'a> {
     pub walker: Option<omsi_net::Walker>,
     /// We stand or sit in this player's bus: it is drawn from inside.
     pub inside_of: Option<u32>,
-    /// We are holding the bus radio key (map-wide GreenTeaSpeak voice).
-    pub radio_keyed: bool,
     /// Our driver figure's human file (sent as the figure the others draw at our wheel).
     pub figure: Option<PathBuf>,
     /// There is a world to draw the others' vehicles in (a map loaded, with a view): they
@@ -1246,7 +1238,6 @@ pub fn my_pose(
         values: table.values.iter().map(|(_, id)| get(*id)).collect(),
         walker: None,
         sent_ms: 0,
-        radio_keyed: false,
     }
 }
 
@@ -2123,8 +2114,6 @@ pub fn tick_send(
     let mut mine = my_pose(game, player.as_deref(), frame.figure.as_deref(), args, duty, frame.riders);
     mine.tour = frame.tour.clone().unwrap_or_default();
     mine.walker = frame.walker;
-    // (only while driving: on foot or as a passenger the radio key does nothing)
-    mine.radio_keyed = frame.radio_keyed && frame.walker.is_none() && mine.has_vehicle();
     if lan.role == Role::Host {
         // the tours the others drive are theirs, not the timetable's
         let tours: hashbrown::HashSet<(String, String)> = lan

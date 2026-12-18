@@ -40,17 +40,12 @@ pub(crate) fn publish_vehicles(root: PathBuf, only: Vec<String>) {
 /// The other players' name tags, as ETS2 has them: the name over the bus's roof and a
 /// small line under it (line and destination, how far away), fading out beyond 300 m.
 /// Screen positions in physical pixels of a `width` x `height` picture (on a triple-screen
-/// rig, of the three panels side by side). `speaks` tells who talks in the voice chat now (by
-/// name and id): "speaking" under their name. `on_radio` who keys the bus radio: "radio"
-/// instead, and the tag stays visible across the map.
 pub(crate) fn name_tags(
     game: &LanGame,
     cam: &omsi_render::Camera,
     width: f32,
     height: f32,
     rig: Option<&omsi_render::TripleScreen>,
-    speaks: &dyn Fn(&str, u32) -> bool,
-    on_radio: &dyn Fn(&str, u32) -> bool,
 ) -> Vec<((f32, f32), String, String, f32)> {
     let views: Vec<_> = if let Some(rig) = rig {
         rig.views(cam, width as u32, height as u32)
@@ -79,9 +74,7 @@ pub(crate) fn name_tags(
             None => v.position + DVec3::new(0.0, 0.0, top + 0.6),
         };
         let d = (p - cam.position).length();
-        let radio = on_radio(&r.name, r.last.id) || r.last.radio_keyed;
-        // (a radio key across the map: the tag still shows who is transmitting)
-        if d > 450.0 && !radio {
+        if d > 450.0 {
             continue;
         }
         let Some((screen_x, y)) = views.iter().find_map(|(vp, offset, panel_width)| {
@@ -112,12 +105,7 @@ pub(crate) fn name_tags(
             let dist = crate::units::Units::now().distance(d as f64);
             sub = if sub.is_empty() { dist } else { format!("{sub} | {dist}") };
         }
-        if radio {
-            sub = if sub.is_empty() { omsi_ui::tr("radio").into_owned() } else { format!("{} | {sub}", omsi_ui::tr("radio")) };
-        } else if speaks(&r.name, r.last.id) {
-            sub = if sub.is_empty() { omsi_ui::tr("speaking").into_owned() } else { format!("{} | {sub}", omsi_ui::tr("speaking")) };
-        }
-        let alpha = if radio { 1.0 } else { (1.0 - ((d as f32 - 300.0) / 150.0)).clamp(0.0, 1.0) };
+        let alpha = (1.0 - ((d as f32 - 300.0) / 150.0)).clamp(0.0, 1.0);
         tags.push(((screen_x, (1.0 - y) * 0.5 * height), name, sub, alpha));
     }
     tags

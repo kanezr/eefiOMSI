@@ -264,7 +264,7 @@ impl App {
     /// The controllers' buttons: the game's own actions, then the bus's, with the axes.
     pub(super) fn frame_pad_actions(&mut self, analog: crate::controllers::Analog, actions: Vec<(String, bool)>) {
         // the controller's view buttons are the game's, not the bus's: looking around
-        // while held (`view_look_*`), the bus radio while held (`voice_radio`), and
+        // while held (`view_look_*`) and
         // OMSI's view actions (other cameras, views)
         let mut actions = actions;
         {
@@ -277,11 +277,6 @@ impl App {
                 if menu_open && *down && n != "open_menu" { return false; }
                 if let Some(k) = ["view_look_left", "view_look_right", "view_look_up", "view_look_down"].iter().position(|x| *x == n) {
                     self.input.pad_look[k] = *down;
-                    return false;
-                }
-                // hold-to-talk: track press/release like `view_look_*`, do not fire once
-                if n == "voice_radio" {
-                    self.input.pad_voice_radio = *down;
                     return false;
                 }
                 if gear_step(&n).is_some() {

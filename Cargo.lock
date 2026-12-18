@@ -3293,7 +3293,6 @@ dependencies = [
  "rfd",
  "ring",
  "rust-i18n",
- "rustrict",
  "serde",
  "serde_json",
  "steamworks",

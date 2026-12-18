@@ -333,13 +333,6 @@ fn discord_settings_round_trip_and_default_enabled() {
 }
 
 #[test]
-fn voice_chat_round_trips_and_is_on_by_default() {
-    assert!(Settings::default().voice_chat);
-    let s = Settings { voice_chat: false, ..Default::default() };
-    assert_eq!(Settings::from_text(&s.to_text()), s);
-}
-
-#[test]
 fn post_aa_is_read_and_written() {
     assert_eq!(Settings::from_text("enhanced=1\n").post_aa, "fxaa");
     let off = Settings::from_text("enhanced=1\npost_aa=off\n");

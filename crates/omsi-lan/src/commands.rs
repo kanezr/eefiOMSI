@@ -3,7 +3,6 @@
 //! The words are the session's: most come from the host (player 1) alone, and one of those
 //! from anybody else is not taken. See the app's `admin` for the administration's part.
 
-use crate::voice::VoiceServer;
 use glam::DVec3;
 
 /// A command from another game.
@@ -12,10 +11,6 @@ pub enum Command {
     /// A passenger of ours works this switch of our bus (`passenger::may_work` says whether
     /// they may).
     Trigger(String),
-    /// A game asks the host which voice server the session talks on.
-    VoiceAsked,
-    /// (host) the voice server the session talks on (None: none).
-    Voice(Option<VoiceServer>),
     /// (host) our bus put there, stopped.
     Teleport { at: DVec3, heading: f64 },
     /// (host) the host's object editor: object `id` moved, turned or deleted...
@@ -66,13 +61,7 @@ impl Command {
         if let Some(ev) = text.strip_prefix("trigger ") {
             return Some(Command::Trigger(ev.trim().to_string()));
         }
-        if text == "voice?" {
-            return Some(Command::VoiceAsked);
-        }
         let host = from == HOST;
-        if text.starts_with("voice ") {
-            return VoiceServer::parse_command(text).filter(|_| host).map(Command::Voice);
-        }
         let (verb, arg) = text.split_once(' ').unwrap_or((text, ""));
         let numbers = |s: &str| s.split_whitespace().filter_map(|x| x.parse().ok()).collect::<Vec<f64>>();
         Some(match verb {
@@ -153,7 +142,6 @@ mod tests {
         assert_eq!(Command::parse(4, "admin-p 2 17 driving - - 60 - Pichau"), None);
         assert_eq!(Command::parse(3, "notify-seen 9"), Some(Command::NotifySeen("9".into())), "anybody's game says it saw a notice");
         assert_eq!(Command::parse(3, "trigger int_haltewunsch"), Some(Command::Trigger("int_haltewunsch".into())));
-        assert_eq!(Command::parse(3, "voice?"), Some(Command::VoiceAsked));
         assert_eq!(Command::parse(1, "dance"), None);
     }
 }

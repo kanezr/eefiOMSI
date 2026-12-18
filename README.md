@@ -109,7 +109,6 @@ eefiOMSI does not send a playing-now count or usage statistics. The game connect
 - Internet radio (when you play a station) and real weather (METAR from aviationweather.gov, off by default).
 - Machine translation of the interface (off by default): the language model (about 620 MB) is downloaded once from Hugging Face.
 - Discord Rich Presence: talks only to the Discord program on your computer, which shows the map, bus and duty on your profile; Settings → General switches it off.
-- Voice chat connects only to a GreenTeaSpeak plugin on your own computer (127.0.0.1).
 - The launcher checks GitHub for updates when configured to do so.
 
 ## Goals

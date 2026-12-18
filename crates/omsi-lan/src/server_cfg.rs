@@ -72,8 +72,6 @@ pub struct ServerCfg {
     /// `server.cfg` without the key shares it, as servers did before the key came; the new
     /// file (`DEFAULT_CFG`) says 0.
     pub share_maps: bool,
-    /// The GreenTeaSpeak server and channel the players talk in (`voice`).
-    pub voice: Option<crate::voice::VoiceServer>,
 }
 
 pub const DEFAULT_CFG: &str = "\
@@ -177,17 +175,6 @@ uploads_keep_days = 30
 # players' buses. 1 = on, 0 = off
 share_maps = 0
 
-# voice chat: the players hear each other where they stand, through GreenTeaSpeak and its
-# openOMSI plugin (as SaltyChat does for FiveM). voice_server_uid is the voice server's unique
-# id (its info panel; needed: without it there is no voice chat), voice_channel the in-game
-# channel's id or name (empty: no voice chat), voice_range how far a player is heard (m).
-# voice_radio (1/0): drivers get a bindable map-wide bus radio on top of proximity voice.
-# The channel and its password are sent to every player who joins
-voice_server_uid =
-voice_channel =
-voice_channel_password =
-voice_range = 20
-voice_radio = 1
 ";
 
 impl ServerCfg {
@@ -257,7 +244,6 @@ impl ServerCfg {
             accept_uploads: flag("accept_uploads", true),
             uploads_keep_days: num("uploads_keep_days", 30).clamp(1, 3650) as u64,
             share_maps: flag("share_maps", true),
-            voice: crate::voice::VoiceServer::from_kv(|k| kv.get(k).cloned()),
         }))
     }
 }
