@@ -668,6 +668,7 @@ fn want_preview(s: &State) {
         time: c.time,
         date: c.date.clone(),
         studio: false,
+        studio_project: None,
     }));
 }
 

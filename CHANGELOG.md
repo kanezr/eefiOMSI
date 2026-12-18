@@ -78,6 +78,7 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   ID; both renderer paths apply the material-specific reduction.
 - **Random AI traffic prefers an available roundabout exit** after travelling about 90 m on
   the ring, helping prevent it from circling indefinitely.
+- **Rust tests been fixed and updated packages for security purposes.**
 
 ## eefiOMSI v0.3.0
 ## New
