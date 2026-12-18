@@ -3681,6 +3681,7 @@ dependencies = [
  "mlua",
  "omsi-cfg",
  "oop-format",
+ "serde_json",
  "wasmi",
 ]
 

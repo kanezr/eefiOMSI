@@ -9,20 +9,66 @@ fn demo_library() -> PathBuf {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let release = !cfg!(debug_assertions);
     let mut cmd = std::process::Command::new(cargo);
-    cmd.args(["build", "-q", "-p", "omsi-demo-plugin", "--manifest-path"]).arg(root.join("Cargo.toml"));
+    cmd.args([
+        "build",
+        "-p",
+        "omsi-demo-plugin",
+        "--message-format=json",
+        "--manifest-path",
+    ])
+    .arg(root.join("Cargo.toml"));
     if release {
         cmd.arg("--release");
     }
-    assert!(cmd.status().unwrap().success(), "building the demo plugin");
-    let name = format!("{}omsi_demo_plugin{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
-    // Cargo may place the cdylib beside the test binary or in its profile directory.
-    let exe = std::env::current_exe().unwrap();
-    let deps = exe.parent().unwrap();
-    let profile = deps.parent().unwrap();
-    [profile.join(&name), deps.join(&name)]
-        .into_iter()
-        .find(|path| path.is_file())
-        .unwrap_or_else(|| panic!("Cargo built the demo plugin, but {name} was not found in {profile:?} or {deps:?}"))
+    let output = cmd
+        .output()
+        .expect("running Cargo to build the demo plugin");
+    assert!(
+        output.status.success(),
+        "building the demo plugin failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let name = format!(
+        "{}omsi_demo_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let target = message.get("target");
+        let is_demo_cdylib = target
+            .and_then(|target| target.get("name"))
+            .and_then(serde_json::Value::as_str)
+            == Some("omsi_demo_plugin")
+            && target
+                .and_then(|target| target.get("kind"))
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind.as_str() == Some("cdylib")));
+        if !is_demo_cdylib {
+            continue;
+        }
+        if let Some(path) = message
+            .get("filenames")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|filenames| {
+                filenames
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .find(|path| {
+                        Path::new(path).file_name().and_then(|file| file.to_str())
+                            == Some(name.as_str())
+                    })
+            })
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+        {
+            return path;
+        }
+    }
+    panic!("Cargo reported a successful build but did not emit the {name} cdylib artifact");
 }
 
 /// A plugins folder with the demo as `Demo\demo.dll`, listed in `Demo\demo.opl`.
