@@ -226,7 +226,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "windows-sys 0.59.0",
  "x11rb",
@@ -2344,9 +2344,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "libc"
-version = "0.2.190"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libloading"
@@ -2443,6 +2443,15 @@ name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
 dependencies = [
  "scopeguard",
 ]
@@ -2563,7 +2572,7 @@ dependencies = [
  "either",
  "mlua-sys",
  "num-traits",
- "parking_lot",
+ "parking_lot 0.12.5",
  "rustc-hash 2.1.3",
  "rustversion",
 ]
@@ -3207,7 +3216,7 @@ dependencies = [
  "omsi-weather",
  "omsi-world",
  "omsi-xr",
- "parking_lot",
+ "parking_lot 0.13.0",
  "png",
  "pollster",
  "rayon",
@@ -3238,7 +3247,7 @@ dependencies = [
  "log",
  "omsi-cfg",
  "omsi-vehicle",
- "parking_lot",
+ "parking_lot 0.13.0",
  "symphonia",
  "ureq",
 ]
@@ -3289,7 +3298,7 @@ dependencies = [
  "omsi-texture",
  "omsi-timetable",
  "omsi-vehicle",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rayon",
  "walkdir",
 ]
@@ -3493,7 +3502,7 @@ dependencies = [
  "ct2rs",
  "log",
  "omsi-ui",
- "parking_lot",
+ "parking_lot 0.13.0",
  "serde_json",
  "sha2",
  "ureq",
@@ -3651,7 +3660,7 @@ dependencies = [
  "omsi-vehicle",
  "omsi-weather",
  "omsi-world",
- "parking_lot",
+ "parking_lot 0.13.0",
  "png",
  "pollster",
  "rayon",
@@ -3701,7 +3710,7 @@ dependencies = [
  "omsi-timetable",
  "omsi-vehicle",
  "omsi-world",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rayon",
 ]
 
@@ -3737,7 +3746,7 @@ dependencies = [
  "image",
  "log",
  "omsi-cfg",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rayon",
  "texture2ddecoder",
  "thiserror 2.0.21",
@@ -3801,7 +3810,7 @@ dependencies = [
  "omsi-geometry",
  "omsi-map",
  "omsi-scenery",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rayon",
 ]
 
@@ -3926,8 +3935,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -3939,6 +3958,18 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall 0.5.18",
+ "smallvec",
+ "windows-link",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.4",
  "smallvec",
  "windows-link",
 ]
@@ -6115,7 +6146,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "js-sys",
  "log",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "profiling",
  "raw-window-handle",
@@ -6146,7 +6177,7 @@ dependencies = [
  "log",
  "naga",
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "profiling",
  "raw-window-handle",
@@ -6218,7 +6249,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "once_cell",
  "ordered-float",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "portable-atomic-util",
  "profiling",
