@@ -162,6 +162,7 @@ pub fn prepare_texture(
         PixelFormat::Bc2 => wgpu::TextureFormat::Bc2RgbaUnormSrgb,
         PixelFormat::Bc3 => wgpu::TextureFormat::Bc3RgbaUnormSrgb,
         PixelFormat::Bc7 => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+        PixelFormat::Bc7Unorm => wgpu::TextureFormat::Bc7RgbaUnorm,
     };
     let (w, h) = (data.width.max(1), data.height.max(1));
     if data.levels.is_empty()
@@ -492,6 +493,7 @@ impl Renderer {
     /// The PBR set found beside diffuse texture `diffuse` (`omsi_texture::pbr`): its maps up
     /// (as data, not colours) and known to the materials made with that texture from now on.
     pub fn add_pbr_maps(&self, scene: &mut Scene, diffuse: TextureId, set: &omsi_texture::pbr::PbrImages) {
+        let compress = self.options.pbr_texture_compression && self.supports_bc();
         // stored so that the sRGB textures give back the bytes as they are: a normal map's
         // 128 read as 0.22 through the sRGB curve bent every normal
         let lut: Vec<u8> = (0..256)
@@ -502,6 +504,11 @@ impl Renderer {
             })
             .collect();
         let mut up = |img: &omsi_texture::Image| {
+            if compress {
+                if let Some(data) = omsi_texture::gpu::prepare_pbr_image(img) {
+                    return self.add_texture_data(scene, &data);
+                }
+            }
             let data = omsi_texture::Image { width: img.width, height: img.height, rgba: img.rgba.iter().map(|b| lut[*b as usize]).collect(), has_alpha: false };
             self.add_texture(scene, &data, true)
         };

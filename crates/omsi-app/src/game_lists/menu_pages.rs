@@ -158,6 +158,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "mirror_hud_every_frame", "Mirror panels every frame", "The mirror panels in the cab (Ctrl+M) are drawn every frame, as in ETS2, instead of taking turns with the other mirrors"),
         pick("video_memory", "Video memory", later),
         switch_row(app, "texture_compression", "Compress textures on loading", later),
+        switch_row(app, "pbr_texture_compression", "Compress PBR maps (lossy)", "Compress PBR normal and ORM maps to BC7 where the quality checks pass. Saves VRAM; off by default."),
         (!omsi_launcher_lib::graphics_profiles().is_empty()).then(|| opens("Load graphics profile", "Applies a graphics profile saved in the launcher", "gfxprofile")),
     ])
         .flatten()

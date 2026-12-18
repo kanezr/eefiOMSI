@@ -515,6 +515,7 @@ pub struct VehiclePrefetch {
     pub(super) root: PathBuf,
     pub(super) textures: Arc<TextureCache>,
     pub(super) on_gpu: Arc<Mutex<HashMap<PathBuf, (TextureId, usize)>>>,
+    pub(super) contents: Arc<Mutex<HashMap<omsi_texture::gpu::TextureContentKey, (TextureId, usize)>>>,
     pub(super) meshes_on_gpu: Arc<Mutex<HashMap<(PathBuf, usize), (MeshId, usize)>>>,
     pub(super) ready: Arc<Mutex<PreparedVehicles>>,
     pub(super) gpu: (wgpu::Device, wgpu::Queue),
@@ -526,6 +527,7 @@ pub struct VehiclePrefetch {
 pub(super) struct PreparedVehicles {
     pub(super) meshes: HashMap<(PathBuf, usize), omsi_render::PreparedMesh>,
     pub(super) textures: HashMap<PathBuf, (omsi_render::PreparedTexture, omsi_texture::PixelFormat)>,
+    pub(super) texture_keys: HashMap<PathBuf, omsi_texture::gpu::TextureContentKey>,
 }
 
 impl World {
@@ -542,13 +544,20 @@ impl World {
     /// What a placement's reader made, given to the world's for the upload; what the
     /// fleet made meanwhile wins, and the copies are dropped.
     pub fn accept_placement_prefetch(&self, staged: VehiclePrefetch) {
-        let PreparedVehicles { meshes, textures } = std::mem::take(&mut *staged.ready.lock());
+        let PreparedVehicles { meshes, textures, texture_keys } = std::mem::take(&mut *staged.ready.lock());
         let mut ready = self.vehicle_ready.lock();
         for (key, value) in meshes {
             ready.meshes.entry(key).or_insert(value);
         }
         for (key, value) in textures {
-            ready.textures.entry(key).or_insert(value);
+            if !ready.texture_keys.contains_key(&key) {
+                ready.textures.entry(key).or_insert(value);
+            }
+        }
+        for (key, value) in texture_keys {
+            if !ready.textures.contains_key(&key) {
+                ready.texture_keys.entry(key).or_insert(value);
+            }
         }
     }
 }
@@ -567,21 +576,35 @@ impl VehiclePrefetch {
                 continue;
             };
             if self.on_gpu.lock().contains_key(&path)
-                || self.ready.lock().textures.contains_key(&path)
+                || {
+                    let ready = self.ready.lock();
+                    ready.textures.contains_key(&path) || ready.texture_keys.contains_key(&path)
+                }
             {
                 continue;
             }
             let Some(data) = self.textures.get_gpu_path(&path) else {
                 continue;
             };
+            let content_key = super::vehicle_materials::shareable_vehicle_texture(&path).then(|| data.content_key());
+            if let Some(key) = content_key {
+                let on_gpu = self.contents.lock().contains_key(&key);
+                let mut ready = self.ready.lock();
+                let pending = ready.texture_keys.values().any(|k| *k == key);
+                if on_gpu || pending {
+                    self.textures.release(&path);
+                    ready.texture_keys.insert(path, key);
+                    continue;
+                }
+            }
             // on the GPU now, unless the GPU has to make its chain (the upload does that)
             if let Some(t) = omsi_render::prepare_texture(&self.gpu.0, &self.gpu.1, &data) {
                 self.textures.release(&path);
-                self.ready
-                    .lock()
-                    .textures
-                    .entry(path)
-                    .or_insert((t, data.format));
+                let mut ready = self.ready.lock();
+                ready.textures.entry(path.clone()).or_insert((t, data.format));
+                if let Some(key) = content_key {
+                    ready.texture_keys.insert(path, key);
+                }
             }
         }
         // [matl_bumpmap] height maps, kept under their own key

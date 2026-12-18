@@ -26,6 +26,9 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **Close the desktop launcher while playing**: a General setting fully exits the launcher
   after starting a game and reopens it after all running game sessions end. A small background
   watcher waits for the game to close.
+- **Optional PBR texture compression reduces VRAM use**: PBR normal and ORM maps can be
+  compressed to BC7 when supported and when the result passes quality checks. It is off by
+  default; one tested map (Lemmental Neuenbreid v4) used about 200 MB less VRAM with the option enabled.
 - **Model-declared in-cockpit GPS screens**: `[navigatortexture]` lets bus models show the
   navigator's route map on a powered cockpit display, independently of the HUD navigator.
   See [docs/NAVIGATORTEXTURE.md](docs/NAVIGATORTEXTURE.md) (has not been tested, if it works).
@@ -48,6 +51,13 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - More realistic, predictable handling—not simply more bounce—using bus suspension data
   and script-driven power and brakes. It remains an approximation.
 
+## Performance
+- **Reduced spotlight shader work** by skipping vehicle-occlusion checks for pixels outside
+  a spotlight's cone.
+- **Updated VRAM accounting to avoid counting shared allocations twice**: Added exact-content 
+  sharing for eligible vehicle textures, preserving path reference counts and avoiding paths 
+  with PBR or seasonal metadata; used about 200 MB less VRAM on Lemmental Neuenbreid v4.
+
 ## Fixes
 - **AI vehicle lights stay aligned with their bodies**: traffic rendering and light collection
   now use the same delayed interpolation, preventing moving light sources from appearing
@@ -66,6 +76,8 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **Snow leaves cobblestone and paving textures more visible**: cobblestone gets a much
   lighter overlay, detected from its texture name even when its `.cfg` uses another surface
   ID; both renderer paths apply the material-specific reduction.
+- **Random AI traffic prefers an available roundabout exit** after travelling about 90 m on
+  the ring, helping prevent it from circling indefinitely.
 
 ## eefiOMSI v0.3.0
 ## New

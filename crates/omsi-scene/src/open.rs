@@ -140,6 +140,8 @@ impl World {
             data,
             vehicle_gpu: Mutex::new(HashMap::new()),
             vehicle_textures: Default::default(),
+            vehicle_texture_contents: Default::default(),
+            vehicle_texture_keys: Default::default(),
             vehicle_meshes: Default::default(),
             vehicle_ready: Default::default(),
             upgrades_pending: Default::default(),

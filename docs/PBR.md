@@ -32,8 +32,11 @@ anything), so a single letter is never taken for a PBR map. A normal map must al
 one (bluish), or it is ignored.
 
 The separate maps are packed into one occlusion/roughness/metalness picture for the GPU.
-PBR maps are kept at up to 2048 px and uncompressed (a normal map does not survive DXT1
-compression), so use them where they are seen up close.
+PBR maps are kept at up to 4096 px. By default they are uploaded uncompressed. The optional
+`pbr_texture_compression` setting (off by default; also available in Graphics settings)
+compresses normal and ORM maps to BC7 when the device supports it and the result passes
+quality checks. Rejected maps remain uncompressed. BC7 is lossy, so leave the option off if
+you prefer the exact source pixels.
 
 ## How they are drawn
 

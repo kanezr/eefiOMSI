@@ -36,6 +36,10 @@ pub struct World {
     /// its whole texture set twenty times (200 ms a spawn, 1.5 fps on Spandau).
     /// (With the number of sets holding each.)
     pub(super) vehicle_textures: Arc<Mutex<HashMap<PathBuf, (TextureId, usize)>>>,
+    /// Vehicle texture content shared by distinct paths without PBR or seasonal metadata.
+    pub(super) vehicle_texture_contents: Arc<Mutex<HashMap<omsi_texture::gpu::TextureContentKey, (TextureId, usize)>>>,
+    /// Content key held by each vehicle texture path (one count per path, not per set).
+    pub(super) vehicle_texture_keys: Arc<Mutex<HashMap<PathBuf, omsi_texture::gpu::TextureContentKey>>>,
     /// GPU meshes of vehicles by (bus file, mesh index), shared across paint schemes.
     pub(super) vehicle_meshes: Arc<Mutex<HashMap<(PathBuf, usize), (MeshId, usize)>>>,
     /// Vehicle meshes and textures made on a worker, until their set is uploaded.

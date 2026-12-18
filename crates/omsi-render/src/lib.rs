@@ -256,6 +256,8 @@ pub struct RenderOptions {
     /// where the device takes block formats and the result is close to the picture
     /// (DXT files always go up as blocks there).
     pub compress_textures: bool,
+    /// Compress PBR data maps to BC7 when the result passes the texture quality checks.
+    pub pbr_texture_compression: bool,
     /// DXT/BC textures may stay compressed on the GPU (where it takes them); off, the
     /// device is opened without block formats and every texture goes up as RGBA, as with
     /// `OMSI_NO_BC=1` (the settings' `gpu_texture_compression`, for a driver that
@@ -309,6 +311,7 @@ impl Default for RenderOptions {
             ssao: true,
             render_scale: 0.0,
             compress_textures: true,
+            pbr_texture_compression: false,
             gpu_texture_compression: true,
             fxaa: true,
             min_obj_size: 0.013,

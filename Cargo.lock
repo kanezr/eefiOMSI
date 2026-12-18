@@ -4060,6 +4060,7 @@ dependencies = [
  "omsi-cfg",
  "parking_lot",
  "rayon",
+ "sha2",
  "texture2ddecoder",
  "thiserror 2.0.21",
 ]

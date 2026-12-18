@@ -417,6 +417,7 @@ pub(super) fn toggle_now(app: &App, id: &str) -> Option<bool> {
         "fullscreen" => s.fullscreen,
         "vsync" => s.vsync,
         "texture_compression" => s.texture_compression,
+        "pbr_texture_compression" => s.pbr_texture_compression,
         "driver" => s.driver,
         "alt_view" => s.alt_view,
         "precision_zoom" => s.precision_zoom,
@@ -722,6 +723,10 @@ fn toggle_set_graphics_and_controls(app: &mut App, id: &str, on: bool, bit: Stri
         "texture_compression" => {
             app.settings.texture_compression = on;
             Some(("texture_compression", bit))
+        }
+        "pbr_texture_compression" => {
+            app.settings.pbr_texture_compression = on;
+            Some(("pbr_texture_compression", bit))
         }
         "driver" => {
             app.settings.driver = on;

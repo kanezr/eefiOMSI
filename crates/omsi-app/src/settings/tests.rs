@@ -32,6 +32,17 @@ fn gpu_texture_compression_and_the_launchers_defaults() {
     assert_eq!((&game.mirror_refresh, game.gpu_texture_compression, &game.cloud_quality), (&d.mirror_refresh, d.gpu_texture_compression, &d.cloud_quality));
 }
 
+#[test]
+fn pbr_texture_compression_is_opt_in_and_round_trips() {
+    assert!(!Settings::default().pbr_texture_compression);
+    for enabled in [false, true] {
+        let settings = Settings { pbr_texture_compression: enabled, ..Default::default() };
+        assert_eq!(Settings::from_text(&settings.to_text()).pbr_texture_compression, enabled);
+        assert_eq!(settings.render_options().pbr_texture_compression, enabled);
+        assert_eq!(Settings::from_text(&format!("pbr_texture_compression={}\n", enabled as u8)).pbr_texture_compression, enabled);
+    }
+}
+
 /// The gamepad's settings are kept and held in their ranges (a type it does not know
 /// is `auto`).
 #[test]

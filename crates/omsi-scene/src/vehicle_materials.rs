@@ -274,6 +274,10 @@ pub(super) fn is_snow_picture(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str().to_str().is_some_and(|s| s.eq_ignore_ascii_case("WinterSnow") || s.eq_ignore_ascii_case("WinterSnowfall")))
 }
 
+pub(super) fn shareable_vehicle_texture(path: &Path) -> bool {
+    !is_snow_picture(path) && omsi_texture::pbr::find(path).is_empty()
+}
+
 /// A PBR set beside the diffuse texture `path` (`foo_n.png` and the rest, see
 /// `omsi_texture::pbr`), put up and tied to texture `id` for the materials made with it.
 pub fn attach_pbr(renderer: &Renderer, scene: &mut Scene, path: &Path, id: TextureId) {

@@ -8,6 +8,9 @@ use super::*;
 const PLAN_AHEAD: f32 = 90.0;
 /// At most this many lanes are planned ahead (junction pieces can be a few metres long).
 const PLAN_LANES: usize = 10;
+/// After this much continuous travel on a ring, random traffic takes the next available
+/// exit instead of committing to another circuit.
+const RING_TRAVEL_LIMIT: f32 = 90.0;
 /// Linked lanes may end up to 1.5 m apart; over this many metres on either side of a joint
 /// the way is bent so that it has no step (half the gap on each side).
 const JOINT_BLEND: f32 = 6.0;
@@ -36,6 +39,8 @@ pub struct AiState {
     pub brake_lamp: f32,
     /// Distance travelled, for wheel animation.
     pub odometer: f32,
+    /// Distance travelled on the current roundabout by random traffic.
+    ring_distance: f32,
     /// Lane chosen for after the current one.
     pub planned_next: Option<usize>,
     /// The lanes after `planned_next`, decided `PLAN_AHEAD` metres in advance.
@@ -379,7 +384,7 @@ const TRAP_DEPTH: u32 = 3;
 
 impl AiState {
     pub fn new(lane: usize, s: f32, seed: u64) -> AiState {
-        AiState { traffic_pool: None, veh_type: 0, lane, s, speed: 0.0, max_speed_kmh: 50.0, accel: 1.2, decel: 3.0, length: 5.0, rng: seed | 1, blinker: 0, braking: false, brake_lamp: 0.0, odometer: 0.0, planned_next: None, ahead: Vec::new(), change_plan: Vec::new(), prev_lane: None, yield_time: 0.0, route: Vec::new(), route_index: 0, change: None, change_cooldown: 5.0, lateral: 0.0, lateral_target: 0.0, lateral_ramp: (0.0, 0.0, 0.0, 1.0), turn_wish: 0, signal: 0, signal_time: 0.0, lat_accel: 2.8, desire: 1.0, headway: 1.4, min_gap: 2.0, accept_gap: 4.0, reaction: 0.7, front: 2.5, rear: 2.5, held: false, start_timer: 0.0, acc: 0.0, accel_cap: None, ordinary_brake: ORDINARY_BRAKE, emergency_brake: MAX_BRAKE, jerk: JERK, cmd: 0.0, emergency: false, emergency_began: false, body: BodyLink::default(), nudge_ramp: (0.0, 0.0, 0.0, 1.0), priority_drive: false, speed_cap: None, bend: BendCache::default() }
+        AiState { traffic_pool: None, veh_type: 0, lane, s, speed: 0.0, max_speed_kmh: 50.0, accel: 1.2, decel: 3.0, length: 5.0, rng: seed | 1, blinker: 0, braking: false, brake_lamp: 0.0, odometer: 0.0, ring_distance: 0.0, planned_next: None, ahead: Vec::new(), change_plan: Vec::new(), prev_lane: None, yield_time: 0.0, route: Vec::new(), route_index: 0, change: None, change_cooldown: 5.0, lateral: 0.0, lateral_target: 0.0, lateral_ramp: (0.0, 0.0, 0.0, 1.0), turn_wish: 0, signal: 0, signal_time: 0.0, lat_accel: 2.8, desire: 1.0, headway: 1.4, min_gap: 2.0, accept_gap: 4.0, reaction: 0.7, front: 2.5, rear: 2.5, held: false, start_timer: 0.0, acc: 0.0, accel_cap: None, ordinary_brake: ORDINARY_BRAKE, emergency_brake: MAX_BRAKE, jerk: JERK, cmd: 0.0, emergency: false, emergency_began: false, body: BodyLink::default(), nudge_ramp: (0.0, 0.0, 0.0, 1.0), priority_drive: false, speed_cap: None, bend: BendCache::default() }
     }
 
     fn rand(&mut self) -> u64 {
@@ -470,6 +475,12 @@ impl AiState {
                     nl.kind == LaneKind::Street && nl.allows(veh_type) && !pool_closed(nl) && (!nl.next.contains(&lane) || nl.continues_from(l, LINK_TOLERANCE))
                 })
                 .collect();
+        }
+        if self.route.is_empty() && l.ring && self.ring_distance >= RING_TRAVEL_LIMIT {
+            let exits: Vec<usize> = choices.iter().copied().filter(|&n| !net.lanes[n].ring).collect();
+            if !exits.is_empty() {
+                choices = exits;
+            }
         }
         if self.turn_wish != 0 {
             let wished: Vec<usize> = choices.iter().copied().filter(|&n| net.lanes[n].turn == self.turn_wish).collect();
@@ -1126,7 +1137,11 @@ impl AiState {
                 if self.route.get(self.route_index + 1) == Some(&c.to) {
                     self.route_index += 1;
                 }
+                let from = self.lane;
                 self.lane = c.to;
+                if self.route.is_empty() && (!net.lanes[from].ring || !net.lanes[c.to].ring) {
+                    self.ring_distance = 0.0;
+                }
                 self.s = c.s_to.min(to_len);
                 self.change = None;
                 self.change_cooldown = 6.0;
@@ -1168,11 +1183,22 @@ impl AiState {
                 return false;
             }
             self.s -= l.length();
+            let from = self.lane;
             self.prev_lane = Some(self.lane);
             self.lane = next;
             if self.route.is_empty() {
+                if net.lanes[from].ring && net.lanes[next].ring {
+                    self.ring_distance += l.length();
+                } else {
+                    self.ring_distance = 0.0;
+                }
                 self.planned_next = if self.ahead.is_empty() { None } else { Some(self.ahead.remove(0)) };
+                if self.ring_distance >= RING_TRAVEL_LIMIT {
+                    self.planned_next = None;
+                    self.ahead.clear();
+                }
             } else {
+                self.ring_distance = 0.0;
                 // the plan may have stepped over a lane-change entry of the route
                 let from = self.route_index + 1;
                 self.route_index = (from..(from + 3).min(self.route.len())).find(|&k| self.route[k] == next).unwrap_or(from);
@@ -1185,5 +1211,45 @@ impl AiState {
             self.plan_next(net);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::traffic::{LaneBuilder, Network};
+    use glam::DVec3;
+
+    fn ring_with_exit() -> Network {
+        let lane = |a: DVec3, b: DVec3| LaneBuilder::polyline(vec![a, b], LaneKind::Street, 3.0);
+        let mut net = Network {
+            lanes: vec![
+                lane(DVec3::new(0.0, 0.0, 0.0), DVec3::new(0.0, 10.0, 0.0)),
+                lane(DVec3::new(0.0, 10.0, 0.0), DVec3::new(10.0, 10.0, 0.0)),
+                lane(DVec3::new(10.0, 10.0, 0.0), DVec3::new(10.0, 0.0, 0.0)),
+                lane(DVec3::new(10.0, 0.0, 0.0), DVec3::new(10.0, -10.0, 0.0)),
+            ],
+            ..Default::default()
+        };
+        for l in &mut net.lanes[..3] {
+            l.ring = true;
+        }
+        net.lanes[0].next = vec![1];
+        net.lanes[1].next = vec![2];
+        net.lanes[2].next = vec![0, 3];
+        net
+    }
+
+    #[test]
+    fn random_traffic_takes_an_open_roundabout_exit_after_one_travel_budget() {
+        let net = ring_with_exit();
+        let mut car = AiState::new(1, net.lanes[1].length() - 0.05, 1);
+        car.speed = 2.0;
+        car.ring_distance = RING_TRAVEL_LIMIT - 1.0;
+        car.planned_next = Some(2);
+
+        assert!(car.drive(&net, 0.1, None, None));
+        assert_eq!(car.lane, 2);
+        assert_eq!(car.planned_next, Some(3));
     }
 }

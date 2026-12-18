@@ -103,11 +103,11 @@ fn a_phone_starts_from_the_games_phone_defaults() {
 
 #[test]
 fn a_graphics_profile_holds_the_whole_graphics_tab() {
-    for k in ["shadow_blobs", "night_brightness", "gpu_texture_compression"] {
+    for k in ["shadow_blobs", "night_brightness", "gpu_texture_compression", "pbr_texture_compression"] {
         assert!(GRAPHICS_PROFILE_KEYS.contains(&k), "{k}");
     }
     let mut mine = settings_from_text(None);
-    for (k, x) in [("shadow_blobs", json!(false)), ("night_brightness", json!(1.5)), ("gpu_texture_compression", json!(false)), ("graphics", json!("enhanced")), ("language", json!("PTB"))] {
+    for (k, x) in [("shadow_blobs", json!(false)), ("night_brightness", json!(1.5)), ("gpu_texture_compression", json!(false)), ("pbr_texture_compression", json!(true)), ("graphics", json!("enhanced")), ("language", json!("PTB"))] {
         mine[k] = x;
     }
     let mut profile = serde_json::Map::new();
@@ -117,7 +117,7 @@ fn a_graphics_profile_holds_the_whole_graphics_tab() {
     let mut other = settings_from_text(None);
     apply_graphics_profile(&Value::Object(profile), &mut other);
     let saved = settings_from_text(Some(&settings_to_text(&other, None)));
-    assert_eq!((&saved["shadow_blobs"], &saved["night_brightness"], &saved["gpu_texture_compression"], &saved["graphics"]), (&json!(false), &json!(1.5), &json!(false), &json!("enhanced")));
+    assert_eq!((&saved["shadow_blobs"], &saved["night_brightness"], &saved["gpu_texture_compression"], &saved["pbr_texture_compression"], &saved["graphics"]), (&json!(false), &json!(1.5), &json!(false), &json!(true), &json!("enhanced")));
     assert_eq!(saved["language"], "ENG");
 }
 

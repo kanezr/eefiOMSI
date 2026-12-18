@@ -520,7 +520,11 @@ impl World {
             let mut f: std::collections::BTreeMap<String, (usize, u64)> =
                 std::collections::BTreeMap::new();
             let mut total = 0u64;
+            let mut seen = hashbrown::HashSet::new();
             for (t, _) in v.values() {
+                if !seen.insert(*t) {
+                    continue;
+                }
                 let b = scene.texture_bytes_of(*t);
                 total += b;
                 let e = f.entry(scene.texture_format_of(*t)).or_default();
@@ -914,12 +918,14 @@ impl World {
             }
         }
         let t0 = std::time::Instant::now();
-        let vehicle_bytes: u64 = self
-            .vehicle_textures
-            .lock()
-            .values()
-            .map(|(t, _)| scene.texture_bytes_of(*t))
-            .sum();
+        let vehicle_bytes: u64 = {
+            let mut seen = hashbrown::HashSet::new();
+            self.vehicle_textures
+                .lock()
+                .values()
+                .filter_map(|(t, _)| seen.insert(*t).then(|| scene.texture_bytes_of(*t)))
+                .sum()
+        };
         let generation = self.tiles_generation.load(std::sync::atomic::Ordering::Relaxed);
         let states = self.tile_state.lock();
         let mut gpu = self.gpu.lock();
@@ -1084,6 +1090,8 @@ impl World {
                     .values()
                     .map(|(t, _)| (*t, scene.texture_bytes_of(*t)))
                     .collect();
+                own.sort_by_key(|(id, _)| *id);
+                own.dedup_by_key(|(id, _)| *id);
                 own.sort_by(|a, b| b.1.cmp(&a.1));
                 for (id, before) in own {
                     if over == 0 || shrunk.len() >= MAX_TEXTURE_SHRINKS_PER_PASS {
