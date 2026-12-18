@@ -114,30 +114,6 @@ passengers' trips go on, and the players' games only mirror the server's people,
 appears twice. `GET /status` shows the density applied and the people waiting, walking and
 aboard. On a server with `passengers = 0` the command is refused (the log says so).
 
-With `voice_channel` set, the players **talk** to each other through
-[GreenTeaSpeak](https://greenteaspeak.de) as SaltyChat lets FiveM players do: a player is
-heard from where they stand or sit, up to `voice_range` metres (20 by default), and through
-the bodywork - quieter - when one of the two is in a bus and the other is not. Each player
-runs GreenTeaSpeak 2 with the openOMSI plugin (`tools/greenteaspeak-plugin`, its README says
-how to install it) and is connected to the voice server whose unique id is
-`voice_server_uid` (the id in GreenTeaSpeak's server info panel; it is needed: without it
-there is no voice chat, so that a server cannot move its players about on whatever voice
-server they happen to be on). A
-joining game asks the server for these settings (the command `voice?`), the plugin moves
-the player into the channel `voice_channel` (its id or its name, with
-`voice_channel_password`) and renames them `<name> #<player id>` - the name every other
-game of the session gives them there - and the game tells it ten times a second where the
-camera is and where everybody else is. A player who is speaking has "speaking" under their
-name tag. With `voice_radio` on (the default), a driver is put on a map-wide **bus radio**
-automatically: hold the bindable *Multiplayer: bus radio* key (Controls; X by default) to
-transmit to every other driver on the map while proximity voice still reaches people next
-to the bus; their name tag shows "radio". A player hosting by code names the voice server in
-`~/.openomsi/voice.cfg` with the same keys. Settings → General → *Voice chat through
-GreenTeaSpeak* switches it off. `voice_channel_password` is sent to every player who joins
-(their game needs it to enter the channel): it keeps strangers on the voice server out of
-the channel, not the server's own players. The settings together must fit a chat command
-(160 characters after encoding), or the server says so in its log and has no voice chat.
-
 The same gateway and tunnel open for a player hosting by **code** (Connect by Code): its
 address goes to the rendezvous topic, and a joining game that gets no answer from the
 addresses in the code (routers that cannot be punched through) joins through the tunnel.

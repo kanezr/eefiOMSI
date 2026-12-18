@@ -667,6 +667,8 @@ fn want_preview(s: &State) {
         weather: c.weather.clone(),
         time: c.time,
         date: c.date.clone(),
+        studio: false,
+        studio_project: None,
     }));
 }
 

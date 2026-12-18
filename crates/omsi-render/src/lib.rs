@@ -245,6 +245,8 @@ pub struct RenderOptions {
     pub anisotropy: u16,
     /// Sun shadow map size per cascade (1024, 2048, 4096).
     pub shadow_size: u32,
+    /// Far sun-shadow cascade range in metres; 0 preserves the renderer's default range.
+    pub shadow_distance: f32,
     /// Screen-space ambient occlusion.
     pub ssao: bool,
     /// The 3D picture of the window drawn at this fraction of its size and scaled up
@@ -254,6 +256,8 @@ pub struct RenderOptions {
     /// where the device takes block formats and the result is close to the picture
     /// (DXT files always go up as blocks there).
     pub compress_textures: bool,
+    /// Compress PBR data maps to BC7 when the result passes the texture quality checks.
+    pub pbr_texture_compression: bool,
     /// DXT/BC textures may stay compressed on the GPU (where it takes them); off, the
     /// device is opened without block formats and every texture goes up as RGBA, as with
     /// `OMSI_NO_BC=1` (the settings' `gpu_texture_compression`, for a driver that
@@ -303,9 +307,11 @@ impl Default for RenderOptions {
             msaa: MSAA,
             anisotropy: 8,
             shadow_size: SHADOW_SIZE,
+            shadow_distance: 0.0,
             ssao: true,
             render_scale: 0.0,
             compress_textures: true,
+            pbr_texture_compression: false,
             gpu_texture_compression: true,
             fxaa: true,
             min_obj_size: 0.013,

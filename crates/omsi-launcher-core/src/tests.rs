@@ -31,7 +31,7 @@ include!("passenger_animation_tests.rs");
 fn the_games_options_survive_a_save() {
     // what the pause menu's Options change, read back as they were set
     let mut v = settings_from_text(None);
-    for (k, x) in [("steer_look", json!(true)), ("discord_status", json!(false)), ("voice_chat", json!(false)), ("launcher_rest", json!(false)), ("camera_collision", json!(false)), ("brake_hold", json!(false)), ("auto_clutch", json!(false)), ("momentary_gears", json!(true)), ("ff_enabled", json!(false)), ("head_tracking", json!(true)), ("collision_objects", json!(false)), ("led_mips", json!(2.5)), ("led_glow", json!(11)), ("look_sens", json!(0.5)), ("look_smoothing_ms", json!(120.0)), ("blinker_cancel", json!(false)), ("pedal_brake", json!(1.5)), ("mouse_pedal_strength", json!(1.75)), ("head_idle", json!(0.35)), ("head_idle_pace", json!(1.5)), ("seat_y", json!(-0.1)), ("seat_pitch_deg", json!(8.0)), ("bouncy_suspension", json!(true)), ("driver_like_omsi", json!(true))] {
+    for (k, x) in [("steer_look", json!(true)), ("discord_status", json!(false)), ("launcher_rest", json!(false)),  ("camera_collision", json!(false)), ("brake_hold", json!(false)), ("auto_clutch", json!(false)), ("momentary_gears", json!(true)), ("ff_enabled", json!(false)), ("head_tracking", json!(true)), ("collision_objects", json!(false)), ("led_mips", json!(2.5)), ("led_glow", json!(11)), ("look_sens", json!(0.5)), ("look_smoothing_ms", json!(120.0)), ("blinker_cancel", json!(false)), ("pedal_brake", json!(1.5)), ("mouse_pedal_strength", json!(1.75)), ("head_idle", json!(0.35)), ("head_idle_pace", json!(1.5)), ("seat_y", json!(-0.1)), ("seat_pitch_deg", json!(8.0)), ("bouncy_suspension", json!(true)), ("driver_like_omsi", json!(true))] {
         v[k] = x;
     }
     let back = settings_from_text(Some(&settings_to_text(&v, None)));
@@ -43,12 +43,11 @@ fn the_games_options_survive_a_save() {
     assert_eq!(settings_from_text(Some(&settings_to_text(&r, None)))["resolution"], json!("1280x800"));
     assert_eq!(resolution_text("1920 x 1080"), "1920x1080");
     assert_eq!(resolution_text("huge"), "auto");
-    for k in ["steer_look", "discord_status", "voice_chat", "launcher_rest", "camera_collision", "brake_hold", "auto_clutch", "momentary_gears", "ff_enabled", "head_tracking", "collision_objects", "led_mips", "led_glow", "look_sens", "look_smoothing_ms", "blinker_cancel", "pedal_brake", "mouse_pedal_strength", "head_idle", "head_idle_pace", "seat_y", "seat_pitch_deg", "bouncy_suspension", "driver_like_omsi"] {
+    for k in ["steer_look", "discord_status", "launcher_rest", "camera_collision", "brake_hold", "auto_clutch", "momentary_gears", "ff_enabled", "head_tracking", "collision_objects", "led_mips", "led_glow", "look_sens", "look_smoothing_ms", "blinker_cancel", "pedal_brake", "mouse_pedal_strength", "head_idle", "head_idle_pace", "seat_y", "seat_pitch_deg", "bouncy_suspension", "driver_like_omsi"] {
         assert_eq!(back[k], v[k], "{k}");
     }
     assert!(settings_from_text(None)["discord_status"].as_bool().unwrap());
     assert!(settings_from_text(None)["launcher_rest"].as_bool().unwrap());
-    assert!(settings_from_text(None)["voice_chat"].as_bool().unwrap());
     let prior = settings_from_text(Some("discord_status=1\ndiscord_status=0\n"));
     assert!(!prior["discord_status"].as_bool().unwrap());
     let mut enabled = prior;
@@ -61,6 +60,33 @@ fn the_games_options_survive_a_save() {
     assert_eq!(values["discord_app_id"], json!("123456"));
     let saved = settings_to_text(&values, Some(custom_id));
     assert_eq!(settings_from_text(Some(&saved))["discord_app_id"], json!("123456"));
+}
+
+#[test]
+fn close_launcher_while_game_runs_round_trips() {
+    assert_eq!(settings_from_text(None)["close_launcher_while_game_runs"], json!(false));
+    for (value, enabled) in [("0", false), ("1", true)] {
+        let settings = settings_from_text(Some(&format!("close_launcher_while_game_runs={value}\n")));
+        assert_eq!(settings["close_launcher_while_game_runs"], json!(enabled));
+        let saved = settings_to_text(&settings, Some("close_launcher_while_game_runs=0\nclose_launcher_while_game_runs=0\n"));
+        assert_eq!(saved.lines().filter(|line| line.starts_with("close_launcher_while_game_runs=")).count(), 1);
+        assert_eq!(settings_from_text(Some(&saved))["close_launcher_while_game_runs"], json!(enabled));
+    }
+}
+
+#[test]
+fn pbr_texture_compression_defaults_off_and_round_trips() {
+    assert_eq!(settings_from_text(None)["pbr_texture_compression"], json!(false));
+    for (value, enabled) in [("0", false), ("1", true)] {
+        let settings = settings_from_text(Some(&format!("pbr_texture_compression={value}\n")));
+        assert_eq!(settings["pbr_texture_compression"], json!(enabled));
+        let saved = settings_to_text(
+            &settings,
+            Some("pbr_texture_compression=1\npbr_texture_compression=1\n"),
+        );
+        assert_eq!(saved.lines().filter(|line| line.starts_with("pbr_texture_compression=")).count(), 1);
+        assert_eq!(settings_from_text(Some(&saved))["pbr_texture_compression"], json!(enabled));
+    }
 }
 
 #[test]

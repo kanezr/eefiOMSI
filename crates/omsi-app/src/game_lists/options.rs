@@ -368,6 +368,7 @@ pub(super) fn toggle_now(app: &App, id: &str) -> Option<bool> {
         "nav_3d" => app.menus.navigator.as_ref().map_or(s.nav_3d, |n| n.show_3d),
         "nav_widget" => app.menus.navigator.as_ref().map_or(s.nav_widget, |n| n.widget),
         "shadows" => s.shadows,
+        "vehicle_spotlights" => s.vehicle_spotlights,
         "head" => s.head_movement,
         "cam_smooth" => s.driverview_smooth,
         "coll_objects" => s.collision_objects,
@@ -416,6 +417,7 @@ pub(super) fn toggle_now(app: &App, id: &str) -> Option<bool> {
         "fullscreen" => s.fullscreen,
         "vsync" => s.vsync,
         "texture_compression" => s.texture_compression,
+        "pbr_texture_compression" => s.pbr_texture_compression,
         "driver" => s.driver,
         "alt_view" => s.alt_view,
         "precision_zoom" => s.precision_zoom,
@@ -683,6 +685,10 @@ fn toggle_set_graphics_and_controls(app: &mut App, id: &str, on: bool, bit: Stri
             app.settings.ssao = on;
             Some(("ssao", bit))
         }
+        "vehicle_spotlights" => {
+            app.settings.vehicle_spotlights = on;
+            Some(("vehicle_spotlights", bit))
+        }
         "detail_textures" => {
             app.settings.detail_textures = on;
             Some(("detail_textures", bit))
@@ -717,6 +723,10 @@ fn toggle_set_graphics_and_controls(app: &mut App, id: &str, on: bool, bit: Stri
         "texture_compression" => {
             app.settings.texture_compression = on;
             Some(("texture_compression", bit))
+        }
+        "pbr_texture_compression" => {
+            app.settings.pbr_texture_compression = on;
+            Some(("pbr_texture_compression", bit))
         }
         "driver" => {
             app.settings.driver = on;

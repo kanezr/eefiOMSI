@@ -11,8 +11,6 @@ pub(crate) struct SoundState {
     pub(crate) ambience: Option<ambience::Ambience>,
     /// openOMSI's ambience from recordings (settings `ambient`, `vol_ambient`).
     pub(crate) soundscape: Option<crate::soundscape::Soundscape>,
-    /// Positional voice through GreenTeaSpeak in a session (`voice`).
-    pub(crate) voice: Option<crate::voice::Voice>,
     /// How far the walker's eyes are inside the player's bus, as the sound follows them
     /// (see `App::foot_sound_amount`); None when nobody walks about it.
     pub(crate) foot_in: Option<f32>,
@@ -259,8 +257,6 @@ pub(crate) struct InputState {
     /// A controller button held for looking left, right, up, down (`view_look_*`).
     pub(crate) pad_look: [bool; 4],
     pub(crate) pad_repeat: Vec<String>,
-    /// A controller button held for the multiplayer bus radio (`voice_radio`).
-    pub(crate) pad_voice_radio: bool,
     /// The arrow keys turned the head (a glance that comes back when they are let go).
     pub(crate) arrow_glance: bool,
     /// Head tracking (Settings → head tracking), started with the first frame that wants it.

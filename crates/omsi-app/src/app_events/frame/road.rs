@@ -140,7 +140,22 @@ pub(super) fn traffic(cx: TrafficCx, dt: f32) {
         t.camera = cx.view.camera.as_ref().map(|c| c.position);
         // the view sync of the traffic: before the player and the people move, as the
         // cars that parked leave the traffic here (see `view_sync`)
-        view_sync::sync(ViewSync::traffic(t, &mut *cx.world.scenery).world_only(!view_due), &mut cx.gfx.gfx.sim_view, w, r, scene);
+        let behind = if *cx.clock.paused {
+            0.0
+        } else {
+            cx.traffic
+                .pipeline
+                .traffic_behind(cx.clock.fixed_tick.behind())
+        };
+        view_sync::sync(
+            ViewSync::traffic(t, &mut *cx.world.scenery)
+                .traffic_behind(behind)
+                .world_only(!view_due),
+            &mut cx.gfx.gfx.sim_view,
+            w,
+            r,
+            scene,
+        );
         cx.perf.profile.add(crate::profile_keys::ProfKey::TrafficSync, __t4.elapsed().as_secs_f64());
     }
 }

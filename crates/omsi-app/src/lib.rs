@@ -17,7 +17,6 @@ use omsi_scene::check;
 use omsi_platform::discord;
 #[cfg(steam)]
 mod steam;
-use omsi_lan::voice;
 pub(crate) use omsi_scene::head_idle;
 use omsi_input::headtrack;
 #[cfg(windows)]
@@ -779,7 +778,6 @@ fn assemble_app(args: Args, settings: settings::Settings) -> App {
             audio: None,
             ambience: None,
             soundscape: None,
-            voice: None,
             foot_in: None,
             voices_waiting: Vec::new(),
         },
@@ -799,7 +797,6 @@ fn assemble_app(args: Args, settings: settings::Settings) -> App {
             clock_hold: 0.0,
             pad_look: [false; 4],
             pad_repeat: Vec::new(),
-            pad_voice_radio: false,
             arrow_glance: false,
             headtrack: None,
             headtrack_failed: None,

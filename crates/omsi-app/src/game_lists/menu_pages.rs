@@ -52,7 +52,10 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         pick("anisotropy", "Anisotropic", later),
         // (Enhanced+ traces its shadows, occlusion and reflections: always on there)
         switch_row(app, "shadows", "Sun shadows", "Enables/Disables shadows").filter(|_| shown("shadows")),
+        pick("shadow_distance", "Shadow distance", "Far sun-shadow range; Auto preserves the existing 700 m range. Larger ranges cost more GPU time").filter(|_| shown("shadow_distance")),
         pick("shadow_size", "Shadow map", later).filter(|_| shown("shadow_size")),
+        pick("light_distance", "Light distance", "How far map, scenery and vehicle lights are collected; Auto preserves their existing ranges"),
+        switch_row(app, "vehicle_spotlights", "Vehicle headlight spotlights", "Adds directional beams to lit vehicle headlights without authored spotlights, including your bus. Can cost performance with many vehicles"),
         switch_row(app, "ssao", "Ambient occlusion", later).filter(|_| shown("ssao")),
         pick("shadow_casters", "Shadows cast by", later).filter(|_| shown("shadow_casters")),
         switch_row(app, "detail_textures", "Detail texturing up close", "The ground and large walls get fine grain when close").filter(|_| shown("detail_textures")),
@@ -155,6 +158,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "mirror_hud_every_frame", "Mirror panels every frame", "The mirror panels in the cab (Ctrl+M) are drawn every frame, as in ETS2, instead of taking turns with the other mirrors"),
         pick("video_memory", "Video memory", later),
         switch_row(app, "texture_compression", "Compress textures on loading", later),
+        switch_row(app, "pbr_texture_compression", "Compress PBR maps (lossy)", "Compress PBR normal and ORM maps to BC7 where the quality checks pass. Saves VRAM; off by default."),
         (!omsi_launcher_lib::graphics_profiles().is_empty()).then(|| opens("Load graphics profile", "Applies a graphics profile saved in the launcher", "gfxprofile")),
     ])
         .flatten()
@@ -475,7 +479,7 @@ fn shown_in_mode(mode: &str, key: &str) -> bool {
     let mode = crate::settings::graphics_mode(mode);
     match key {
         "shadows" | "ssao" => !matches!(mode, "vanilla" | "enhanced_plus"),
-        "shadow_size" | "shadow_casters" | "detail_textures" => mode != "vanilla",
+        "shadow_size" | "shadow_distance" | "shadow_casters" | "detail_textures" => mode != "vanilla",
         "reflections" => mode != "enhanced_plus",
         "night_brightness" | "led_glow" | "led_mips" | "mirror_quality" | "cloud_quality" => matches!(mode, "enhanced" | "enhanced_plus"),
         _ => true,
@@ -518,12 +522,12 @@ mod tests {
 
     #[test]
     fn graphics_rows_follow_the_sessions_mode() {
-        let keys = ["shadows", "shadow_size", "ssao", "shadow_casters", "detail_textures", "night_brightness", "led_glow", "led_mips", "reflections", "mirror_quality", "cloud_quality", "msaa"];
+        let keys = ["shadows", "shadow_size", "shadow_distance", "ssao", "shadow_casters", "detail_textures", "night_brightness", "led_glow", "led_mips", "reflections", "mirror_quality", "cloud_quality", "msaa"];
         let shown = |mode: &str| keys.iter().filter(|k| shown_in_mode(mode, k)).copied().collect::<Vec<_>>();
         assert_eq!(shown("vanilla"), ["reflections", "msaa"]);
-        assert_eq!(shown("vanilla_plus"), ["shadows", "shadow_size", "ssao", "shadow_casters", "detail_textures", "reflections", "msaa"]);
+        assert_eq!(shown("vanilla_plus"), ["shadows", "shadow_size", "shadow_distance", "ssao", "shadow_casters", "detail_textures", "reflections", "msaa"]);
         assert_eq!(shown("enhanced"), keys);
-        assert_eq!(shown("Enhanced+"), ["shadow_size", "shadow_casters", "detail_textures", "night_brightness", "led_glow", "led_mips", "mirror_quality", "cloud_quality", "msaa"]);
+        assert_eq!(shown("Enhanced+"), ["shadow_size", "shadow_distance", "shadow_casters", "detail_textures", "night_brightness", "led_glow", "led_mips", "mirror_quality", "cloud_quality", "msaa"]);
     }
     #[test]
     fn the_running_sessions_mode_decides_what_it_forces() {

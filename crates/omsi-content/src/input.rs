@@ -131,11 +131,6 @@ impl KeyboardCfg {
         if !self.game.iter().any(|b| b.action.eq_ignore_ascii_case("pax_door_request")) {
             self.game.push(KeyBinding { action: "pax_door_request".into(), scan_code: 31, modifier: KEY_CTRL | KEY_ALT });
         }
-        // map-wide bus radio in multiplayer (hold): X when free, else unbound (#1230)
-        if !self.game.iter().any(|b| b.action.eq_ignore_ascii_case("voice_radio")) {
-            let x_free = !taken(&self, 45);
-            self.game.push(KeyBinding { action: "voice_radio".into(), scan_code: if x_free { 45 } else { 0 }, modifier: 0 });
-        }
         self
     }
 
@@ -308,20 +303,6 @@ mod tests {
             let cfg = KeyboardCfg { game: vec![custom.clone()], ..Default::default() }.with_game_defaults();
             assert_eq!(cfg.game.iter().filter(|b| b.action == action).collect::<Vec<_>>(), vec![&custom]);
         }
-    }
-
-    #[test]
-    fn the_bus_radio_key_defaults_to_x_when_free() {
-        let key = |c: &KeyboardCfg, a: &str| c.game.iter().filter(|b| b.action == a).map(|b| (b.scan_code, b.modifier)).collect::<Vec<_>>();
-        let cfg = KeyboardCfg::default().with_game_defaults().with_game_defaults();
-        assert_eq!(key(&cfg, "voice_radio"), vec![(45, 0)]);
-        let custom = KeyBinding { action: "voice_radio".into(), scan_code: 49, modifier: 0 };
-        let cfg = KeyboardCfg { game: vec![custom.clone()], ..Default::default() }.with_game_defaults();
-        assert_eq!(key(&cfg, "voice_radio"), vec![(49, 0)]);
-        // X already taken: unbound rather than stealing another key
-        let taken = KeyBinding { action: "horn".into(), scan_code: 45, modifier: 0 };
-        let cfg = KeyboardCfg { vehicles: vec![taken], ..Default::default() }.with_game_defaults();
-        assert_eq!(key(&cfg, "voice_radio"), vec![(0, 0)]);
     }
 
     #[test]

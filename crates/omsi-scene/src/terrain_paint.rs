@@ -407,3 +407,25 @@ pub fn surface_kind(texture: &str, dirs: &[&Path]) -> omsi_geometry::SurfaceKind
     let id = surface_id(texture, dirs);
     omsi_geometry::SurfaceKind::from_texture_name(texture, id)
 }
+
+/// Cobblestone keeps most of its texture visible under snow. Trust its name as well as the
+/// configured surface ID: some maps label cobblestone textures as concrete in their `.cfg`.
+pub(crate) fn snow_cover(texture: &str, dirs: &[&Path]) -> Option<f32> {
+    let named_kind = omsi_geometry::SurfaceKind::from_id(surface_by_name(texture));
+    (surface_kind(texture, dirs) == omsi_geometry::SurfaceKind::Paving
+        || named_kind == omsi_geometry::SurfaceKind::Paving)
+        .then_some(0.15)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_paving_reduces_the_generic_snow_cover() {
+        let dirs: [&Path; 0] = [];
+        assert_eq!(snow_cover("Kopfsteinpflaster.bmp", &dirs), Some(0.15));
+        assert_eq!(snow_cover("concrete_pflaster.bmp", &dirs), Some(0.15));
+        assert_eq!(snow_cover("asphalt.bmp", &dirs), None);
+    }
+}

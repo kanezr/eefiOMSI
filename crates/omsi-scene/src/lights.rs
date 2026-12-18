@@ -130,8 +130,12 @@ pub fn vehicle_lights(
     lights: &mut Vec<PointLight>,
     night: f32,
     fades: &parking_lot::Mutex<CookieFades>,
-    lent_beams: bool,
+    lent_beams: f32,
+    vehicle_spotlights: bool,
+    visibility: f32,
 ) {
+    let corona_start = coronas.len();
+    let light_start = lights.len();
     let ty = &v.ty;
     // def index → loaded mesh index (animation transform)
     let value_of = |name: &str| -> f32 {
@@ -181,18 +185,43 @@ pub fn vehicle_lights(
             }
         }
     }
-    // a vehicle without any spot of its own - every stock AI car: OMSI lights no road in
-    // front of them, their headlamps are glows alone - is given a pair of headlamps from its
-    // lit front lamps, in the Enhanced picture only (the classic one stays OMSI's)
-    if lent_beams && lends_beams(&ty.model) {
-        for (at, d, color, share) in headlamps_of_lamps(&ty.model, &v.light_fade, &value_of) {
-            let at = v.position + body.transform_point3(at).as_dvec3();
-            let level = level_axis(body, d);
-            let d = body.transform_vector3(d).normalize_or_zero();
-            let vals = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, color[0], color[1], color[2], 100.0, 30.0, 70.0];
-            push_enhanced_spot(lights, at, d, level, &vals, share, night);
+    fade_coronas(&mut coronas[corona_start..], visibility);
+    fade_point_lights(&mut lights[light_start..], visibility);
+    // Vehicles without authored spotlights get beams from their lit front lamps. The
+    // existing fallback is Enhanced-only; the explicit option adds them to both render paths.
+    if lent_beams > 0.0 {
+        if lends_beams(&ty.model) {
+            for (at, d, color, share) in headlamps_of_lamps(&ty.model, &v.light_fade, &value_of) {
+                let at = v.position + body.transform_point3(at).as_dvec3();
+                let level = level_axis(body, d);
+                let d = body.transform_vector3(d).normalize_or_zero();
+                let vals = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, color[0], color[1], color[2], 100.0, 30.0, 70.0];
+                if vehicle_spotlights {
+                    push_spot(lights, at, d, level, &vals, share * lent_beams, night);
+                } else {
+                    push_enhanced_spot(lights, at, d, level, &vals, share * lent_beams, night);
+                }
+            }
+        }
+        if vehicle_spotlights {
+            for t in &v.trailers {
+                if !lends_beams(&t.ty.model) {
+                    continue;
+                }
+                let trailer_value = |name: &str| t.run_var(name.trim()).unwrap_or_else(|| value_of(name));
+                let trailer_body = t.body_rotation();
+                for (at, d, color, share) in headlamps_of_lamps(&t.ty.model, &t.light_fade, &trailer_value) {
+                    let at = t.position + trailer_body.transform_point3(at).as_dvec3();
+                    let level = level_axis(trailer_body, d);
+                    let d = trailer_body.transform_vector3(d).normalize_or_zero();
+                    let vals = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, color[0], color[1], color[2], 100.0, 30.0, 70.0];
+                    push_spot(lights, at, d, level, &vals, share * lent_beams, night);
+                }
+            }
         }
     }
+    let extended_corona_start = coronas.len();
+    let extended_light_start = lights.len();
     // [spotlight_2] (openOMSI): every spot its variable switches on, the leading vehicle's
     // and its sections', where it is declared - a pair mirrored across the vehicle's axis
     // unless its flag keeps the one lamp - and as bright as a [spotlight] of its colour,
@@ -227,6 +256,8 @@ pub fn vehicle_lights(
             push_cookie(lights, at, d, c, on, cookie_picture_id(dir, &c.picture), night);
         }
     }
+    fade_coronas(&mut coronas[extended_corona_start..], visibility);
+    fade_point_lights(&mut lights[extended_light_start..], visibility);
     // [interiorlight]s light only the meshes listing them and the passengers (per-instance
     // term, see MeshProps::interior); they do not shine on the outside world.
     let _ = &ty.model.interior_lights;
@@ -235,8 +266,15 @@ pub fn vehicle_lights(
 fn spot_origins(model: &omsi_model::Model, bounding_box: Option<[f32; 6]>, vals: &[f32; 12], fades: &[f32], value_of: &dyn Fn(&str) -> f32) -> Vec<(Vec3, f32)> {
     let dl = Vec3::new(vals[3], vals[4], vals[5]).normalize_or_zero();
     if dl.y > 0.3 {
-        let lamps = spot_headlamps(model, fades, value_of);
+        let mut lamps = spot_headlamps(model, fades, value_of);
         if !lamps.is_empty() {
+            let nose = model.meshes.iter().flat_map(|m| m.light_enh.iter().map(|l| l.pos[1]).chain(m.light_enh_2.iter().map(|l| l.pos[1]))).reduce(f32::max);
+            if let Some(nose) = nose {
+                let y = exterior_headlamp_y(nose, bounding_box);
+                for (at, _) in &mut lamps {
+                    at.y = at.y.max(y);
+                }
+            }
             return lamps;
         }
     }
@@ -270,6 +308,9 @@ fn spot_origins(model: &omsi_model::Model, bounding_box: Option<[f32; 6]>, vals:
             // (a spot ahead of the lamps, the Grand Paris-Moulon Citaro's 55 cm: back onto them)
             apex.y = n + 0.05;
         }
+        if let Some(nose) = nose {
+            apex.y = apex.y.max(exterior_headlamp_y(nose, bounding_box));
+        }
     } else if dl.y < -0.3 {
         let face = match (tail.filter(|t| *t < apex.y), bb) {
             (Some(t), Some((_, rear))) => Some(t.max(rear)),
@@ -296,6 +337,15 @@ fn spot_origins(model: &omsi_model::Model, bounding_box: Option<[f32; 6]>, vals:
     let spread = (on_face.iter().sum::<f32>() / on_face.len().max(1) as f32).min(half_width);
     let sides: &[f32] = if spread > 0.1 { &[-1.0, 1.0] } else { &[0.0] };
     sides.iter().map(|side| (apex + Vec3::X * spread * side, 1.0 / sides.len() as f32)).collect()
+}
+
+/// Keep a road-facing headlamp outside the cab's conservative self-occlusion box. A source
+/// inside that box is treated as an interior light, so the cab's dashboard is not occluded.
+fn exterior_headlamp_y(nose: f32, bounding_box: Option<[f32; 6]>) -> f32 {
+    let Some(bb) = bounding_box else { return nose + 0.01 };
+    let front = bb[4] + bb[1] * 0.5;
+    let face = if front - nose <= 1.5 { front } else { nose };
+    nose.max(face - 0.15) + 0.01
 }
 
 /// A `[spotlight_cookie]`'s direction in its vehicle's frame (x right, y ahead, z up),
@@ -455,7 +505,7 @@ fn push_spot(lights: &mut Vec<PointLight>, at: DVec3, d: Vec3, level: Vec3, vals
 /// At most this many cars, the nearest to the camera within `AI_BEAM_RANGE`, are lent
 /// headlamps (`headlamps_of_lamps`): every stock AI car with them was two or three more
 /// lights each at night, a hundred and more on a busy street, each looked at by every pixel
-/// near it - for cars whose beams far off light a few metres of road nobody sees.
+/// near it. Their beams fade in across the outer half of the range.
 const AI_BEAMS: usize = 12;
 const AI_BEAM_RANGE: f64 = 200.0;
 /// How dark the scene has to be (0 day, 1 night; the sun's height and the weather's gloom, the
@@ -466,31 +516,102 @@ const AI_BEAM_FULL_DARK: f32 = 0.5;
 const AI_BEAMS_DIM: usize = 3;
 const AI_BEAM_RANGE_DIM: f64 = 60.0;
 
-/// Whether a vehicle has no spot of its own and is lent its headlamps' beams.
+/// Whether one model has no authored spot of its own and can be lent its headlamp beams.
 fn lends_beams(model: &omsi_model::Model) -> bool {
     model.spotlights.is_empty() && model.spotlights_2.is_empty() && model.spotlight_cookies.is_empty()
 }
 
+fn vehicle_lends_beams(v: &VehicleInstance) -> bool {
+    lends_beams(&v.ty.model) || v.trailers.iter().any(|t| lends_beams(&t.ty.model))
+}
+
+fn beam_limits(dark: f32, all_vehicle_spotlights: bool, all_range: f64) -> Option<(usize, f64)> {
+    if all_vehicle_spotlights {
+        Some((usize::MAX, all_range))
+    } else if dark < AI_BEAM_MIN_DARK {
+        None
+    } else if dark < AI_BEAM_FULL_DARK {
+        Some((AI_BEAMS_DIM, AI_BEAM_RANGE_DIM))
+    } else {
+        Some((AI_BEAMS, AI_BEAM_RANGE))
+    }
+}
+
+fn vehicle_light_range(
+    ai_visuals: bool,
+    dark: f32,
+    all_vehicle_spotlights: bool,
+    corona_range: f64,
+    unseen_light_range: f64,
+) -> f64 {
+    if ai_visuals {
+        corona_range
+    } else {
+        let beam_range = beam_limits(dark, all_vehicle_spotlights, corona_range).map_or(0.0, |(_, range)| range);
+        unseen_light_range.max(beam_range)
+    }
+}
+
+/// Fade light contributions smoothly across the outer half of their collection range.
+fn distance_visibility(distance: f64, range: f64) -> f32 {
+    if !distance.is_finite() || !range.is_finite() || range <= 0.0 || distance >= range {
+        return 0.0;
+    }
+    let t = ((range - distance) / (range * 0.5)).clamp(0.0, 1.0) as f32;
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn fade_coronas(coronas: &mut [Corona], visibility: f32) {
+    let visibility = visibility.clamp(0.0, 1.0);
+    for corona in coronas {
+        corona.visibility *= visibility;
+    }
+}
+
+fn fade_point_lights(lights: &mut [PointLight], visibility: f32) {
+    let visibility = visibility.clamp(0.0, 1.0);
+    for light in lights {
+        light.intensity *= visibility;
+    }
+}
+
 /// them): the nearest without spots of their own - `AI_BEAMS` within `AI_BEAM_RANGE` of the
 /// camera in the dark, `AI_BEAMS_DIM` within `AI_BEAM_RANGE_DIM` in a gloomy day (`dark` from
-/// `AI_BEAM_MIN_DARK`), none by day.
-fn cars_with_beams(vehicles: &[&VehicleInstance], camera: DVec3, dark: f32) -> Vec<usize> {
-    let (count, range) = if dark < AI_BEAM_MIN_DARK {
+/// `AI_BEAM_MIN_DARK`), none by day. The all-vehicle option removes the count cap and uses the
+/// selected light range. Returned weights fade in over the outer half of each range.
+fn cars_with_beams(
+    vehicles: &[&VehicleInstance],
+    camera: DVec3,
+    dark: f32,
+    all_vehicle_spotlights: bool,
+    all_range: f64,
+) -> Vec<(usize, f32)> {
+    let Some((count, range)) = beam_limits(dark, all_vehicle_spotlights, all_range) else {
         return Vec::new();
-    } else if dark < AI_BEAM_FULL_DARK {
-        (AI_BEAMS_DIM, AI_BEAM_RANGE_DIM)
-    } else {
-        (AI_BEAMS, AI_BEAM_RANGE)
     };
     let mut near: Vec<(f64, usize)> = vehicles
         .iter()
         .enumerate()
-        .filter(|(_, v)| lends_beams(&v.ty.model))
+        .filter(|(_, v)| {
+            if all_vehicle_spotlights {
+                vehicle_lends_beams(v)
+            } else {
+                lends_beams(&v.ty.model)
+            }
+        })
         .map(|(k, v)| ((v.position - camera).length(), k))
         .filter(|(d, _)| *d < range)
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.into_iter().take(count).map(|(_, k)| k).collect()
+    near.into_iter()
+        .take(count)
+        .map(|(d, k)| (k, ai_beam_fade(d, range)))
+        .collect()
+}
+
+fn ai_beam_fade(distance: f64, range: f64) -> f32 {
+    let t = ((range - distance) / (range * 0.5)).clamp(0.0, 1.0) as f32;
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The headlamps a model without a `[spotlight]` has (its position, direction, colour 0..255
@@ -708,6 +829,40 @@ mod bitmap_tests {
 #[cfg(test)]
 mod spot_tests {
     #[test]
+    fn distance_visibility_fades_smoothly_at_the_range_boundary() {
+        let range = 200.0;
+        assert_eq!(super::distance_visibility(0.0, range), 1.0);
+        assert_eq!(super::distance_visibility(range * 0.5, range), 1.0);
+        assert!((super::distance_visibility(range * 0.75, range) - 0.5).abs() < 1e-6);
+        assert_eq!(super::distance_visibility(range, range), 0.0);
+        assert_eq!(super::distance_visibility(range * 1.1, range), 0.0);
+    }
+
+    #[test]
+    fn unseen_ai_lights_are_not_cut_off_before_their_lent_beams() {
+        assert_eq!(super::vehicle_light_range(false, 0.8, false, 1500.0, 120.0), 200.0);
+        assert_eq!(super::vehicle_light_range(false, 0.0, false, 1500.0, 120.0), 120.0);
+        assert_eq!(super::vehicle_light_range(false, 0.0, true, 600.0, 300.0), 600.0);
+        assert_eq!(super::vehicle_light_range(true, 0.8, false, 1500.0, 120.0), 1500.0);
+    }
+
+    #[test]
+    fn all_vehicle_spotlights_lifts_the_daylight_and_count_limits() {
+        assert_eq!(super::beam_limits(0.0, true, 600.0), Some((usize::MAX, 600.0)));
+        assert_eq!(super::beam_limits(0.0, false, 600.0), None);
+    }
+
+    #[test]
+    fn a_lent_ai_beam_fades_in_over_its_outer_half() {
+        let range = super::AI_BEAM_RANGE;
+        assert_eq!(super::ai_beam_fade(0.0, range), 1.0);
+        assert_eq!(super::ai_beam_fade(range * 0.5, range), 1.0);
+        assert!((super::ai_beam_fade(range * 0.75, range) - 0.5).abs() < 1e-6);
+        assert_eq!(super::ai_beam_fade(range, range), 0.0);
+        assert_eq!(super::ai_beam_fade(range * 1.1, range), 0.0);
+    }
+
+    #[test]
     fn a_full_beam_reaches_further_than_the_low_beam() {
         // the stock buses: low beam 100, full beam 500 (#941)
         assert_eq!(super::spot_reach(100.0, 45.0), 45.0);
@@ -866,9 +1021,18 @@ mod spot_tests {
         assert!(got.iter().all(|(p, _)| p.z == 0.76 && (p.y + 5.85).abs() < 1e-4), "a rear spot keeps its own height: {got:?}");
         let inside = mesh(vec![lamp(-0.5, 2.0, 1.0, "x"), lamp(0.5, 2.0, 1.0, "x"), omsi_model::LightEnh2 { color: [255.0, 190.0, 0.0], ..lamp(0.9, 5.8, 0.9, "x") }]);
         let got = at(&inside, &["x"], &[], &low);
-        assert!(got.iter().all(|(p, _)| p.z == 0.76 && (p.y - 5.85).abs() < 1e-4), "white lamps far behind the nose: {got:?}");
+        assert!(got.iter().all(|(p, _)| p.z == 0.76 && (p.y - 5.86).abs() < 1e-4), "white lamps far behind the nose: {got:?}");
+        let recessed = mesh(vec![
+            lamp(-0.8, 5.4, 1.05, "abbl_l"),
+            lamp(0.8, 5.4, 1.05, "abbl_r"),
+            omsi_model::LightEnh2 { color: [90.0, 90.0, 90.0], ..lamp(0.0, 5.8, 1.0, "marker") },
+        ]);
+        let got = at(&recessed, &["abbl_l", "abbl_r"], &[], &low);
+        assert!(got.iter().all(|(p, _)| p.y >= 5.86), "recessed headlights remained inside the cab occlusion box: {got:?}");
         let got = super::spot_origins(&omsi_model::Model::default(), bb, &low, &[], &|_| 0.0);
         assert!(near(&got, &[(Vec3::new(0.0, 3.55, 0.76), 1.0)]), "no lamps: {got:?}");
+        assert!((super::exterior_headlamp_y(5.8, bb) - 5.86).abs() < 1e-5);
+        assert!((super::exterior_headlamp_y(5.8, Some([2.5, 20.0, 3.0, 0.0, 0.0, 1.5])) - 5.81).abs() < 1e-5);
     }
 }
 
@@ -891,8 +1055,17 @@ pub(crate) struct NearLights {
     lamps_on: bool,
     centre: DVec3,
     counts: (usize, usize),
+    map_range: f64,
+    corona_range: f64,
     lights: Vec<PointLight>,
     coronas: Vec<Corona>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LightOptions {
+    /// 0 keeps the existing separate map-light and corona visibility ranges.
+    pub distance: f32,
+    pub vehicle_spotlights: bool,
 }
 
 /// Which vehicles may draw their script-authored smoke particles. Scenery smoke and
@@ -924,12 +1097,17 @@ pub fn collect(
     cone: ConeWeather,
     smoke_mode: VehicleSmoke,
     player_first: bool,
+    options: LightOptions,
 ) {
     scene.lights.clear();
     scene.coronas.clear();
     scene.smoke.clear();
     omsi_sim::particles::set_eye(camera_pos);
     let night = daylight.night;
+    let configured_range = options.distance.is_finite().then_some(options.distance).filter(|x| *x > 0.0).map(|x| x as f64);
+    let map_light_range = configured_range.unwrap_or(MAP_LIGHT_RANGE);
+    let corona_range = configured_range.unwrap_or(CORONA_RANGE);
+    let unseen_light_range = configured_range.unwrap_or(UNSEEN_LIGHT_RANGE);
     {
         let mut near = world.near_lights.lock();
         let static_lights = world.static_lights.lock();
@@ -940,6 +1118,8 @@ pub fn collect(
         let stale = near.generation != generation
             || near.lamps_on != daylight.lamps_on
             || near.counts != (static_lights.len(), static_coronas.len())
+            || near.map_range != map_light_range
+            || near.corona_range != corona_range
             || (near.centre - camera_pos).length() > NEAR_MARGIN;
         if stale {
             *near = NearLights {
@@ -947,12 +1127,14 @@ pub fn collect(
                 lamps_on: daylight.lamps_on,
                 centre: camera_pos,
                 counts: (static_lights.len(), static_coronas.len()),
+                map_range: map_light_range,
+                corona_range,
                 lights: Vec::new(),
                 coronas: Vec::new(),
             };
             if daylight.lamps_on {
                 near.lights.extend(static_lights.iter().filter(|l| {
-                    (l.position - camera_pos).length() < MAP_LIGHT_RANGE + NEAR_MARGIN
+                    (l.position - camera_pos).length() < map_light_range + NEAR_MARGIN
                 }));
             }
             for c in static_coronas.iter() {
@@ -962,7 +1144,7 @@ pub fn collect(
                     LightSwitch::Variable(_) => daylight.lamps_on as i32 as f32,
                 };
                 if on <= 0.0
-                    || (c.corona.position - camera_pos).length() > CORONA_RANGE + NEAR_MARGIN
+                    || (c.corona.position - camera_pos).length() > corona_range + NEAR_MARGIN
                 {
                     continue;
                 }
@@ -971,20 +1153,27 @@ pub fn collect(
                 near.coronas.push(corona);
             }
         }
-        scene.lights.extend(
-            near.lights
-                .iter()
-                .filter(|l| (l.position - camera_pos).length() < MAP_LIGHT_RANGE),
-        );
-        scene.coronas.extend(
-            near.coronas
-                .iter()
-                .filter(|c| (c.position - camera_pos).length() <= CORONA_RANGE),
-        );
+        for light in &near.lights {
+            let distance = (light.position - camera_pos).length();
+            if distance < map_light_range {
+                let mut light = *light;
+                light.intensity *= distance_visibility(distance, map_light_range);
+                scene.lights.push(light);
+            }
+        }
+        for corona in &near.coronas {
+            let distance = (corona.position - camera_pos).length();
+            if distance <= corona_range {
+                let mut corona = *corona;
+                corona.visibility *= distance_visibility(distance, corona_range);
+                scene.coronas.push(corona);
+            }
+        }
     }
     // traffic lamps glow with what they show, by day as well
     for lamp in world.light_objects.lock().iter() {
-        if (lamp.pos - camera_pos).length() > 1500.0 {
+        let distance = (lamp.pos - camera_pos).length();
+        if distance > corona_range {
             continue;
         }
         for ((c, _), lit) in lamp.coronas.iter().zip(&lamp.lit) {
@@ -993,15 +1182,24 @@ pub fn collect(
             }
             let mut corona = *c;
             corona.brightness *= lit.min(1.0);
+            corona.visibility *= distance_visibility(distance, corona_range);
             scene.coronas.push(corona);
         }
     }
     // scenery lamps their own script switches, as bright as it says
-    crate::scripted::push_script_lamp_glows(&world.scripted.lock().views, camera_pos, CORONA_RANGE, &mut scene.coronas);
+    let script_glow_start = scene.coronas.len();
+    crate::scripted::push_script_lamp_glows(&world.scripted.lock().views, camera_pos, corona_range, &mut scene.coronas);
+    for corona in &mut scene.coronas[script_glow_start..] {
+        corona.visibility *= distance_visibility((corona.position - camera_pos).length(), corona_range);
+    }
     for list in world.particle_objects.lock().values() {
         for po in list {
             if (po.pos - camera_pos).length() < 1500.0 {
+                let corona_start = scene.coronas.len();
                 particle_sprites(&po.set, &mut scene.smoke, &mut scene.coronas);
+                for corona in &mut scene.coronas[corona_start..] {
+                    corona.visibility *= distance_visibility((corona.position - camera_pos).length(), 1500.0);
+                }
             }
         }
     }
@@ -1011,24 +1209,31 @@ pub fn collect(
         }
     }
     let vehicle_smoke = scene.smoke.len();
-    // the headlamps lent to cars without spots of their own: the nearest few alone (see
-    // `AI_BEAMS`)
-    // (by day they light nothing anyone sees, yet any light at all in the scene makes every
-    // pixel look through the lamp grid and the weather's fog work the lamps' air light out -
-    // 13 ms of a 25 ms frame in a grey winter noon where the cars have their lights on; so
-    // how many cars are lent beams, and how far, goes with how dark the scene is, the weather's
-    // gloom included, see `cars_with_beams`)
+    // headlamp beams for vehicles without authored spotlights (see `cars_with_beams`)
+    // By default, supplemental beams are limited by darkness: they add light-grid and fog
+    // work for every pixel, even when daylight makes them hard to see. The explicit all-vehicle
+    // option intentionally lifts that limit.
     let dark = night.max(cone.gloom);
-    let beams = cars_with_beams(vehicles, camera_pos, dark);
+    let beams = cars_with_beams(vehicles, camera_pos, dark, options.vehicle_spotlights, corona_range);
     for (k, v) in vehicles.iter().enumerate() {
-        // (what is not drawn does not shine: a car out of the view and beyond the mirrors'
-        // reach, or past the coronas' range, is left out whole - at night with hundreds of
-        // cars about their lamps made up most of the lights and coronas of a frame)
         let d = (v.position - camera_pos).length();
-        if d > CORONA_RANGE || (!v.ai_visuals && d > UNSEEN_LIGHT_RANGE) {
-            continue;
+        let vehicle_range = vehicle_light_range(v.ai_visuals, dark, options.vehicle_spotlights, corona_range, unseen_light_range);
+        let lent_beams = beams
+            .iter()
+            .find_map(|&(beam_k, fade)| (beam_k == k).then_some(fade))
+            .unwrap_or(0.0);
+        if d <= vehicle_range {
+            vehicle_lights(
+                v,
+                &mut scene.coronas,
+                &mut scene.lights,
+                night,
+                &world.cookie_fades,
+                lent_beams,
+                options.vehicle_spotlights,
+                distance_visibility(d, vehicle_range),
+            );
         }
-        vehicle_lights(v, &mut scene.coronas, &mut scene.lights, night, &world.cookie_fades, beams.contains(&k));
         // light_vehicles puts the player's bus first (if any). LAN guests and AI
         // traffic must not be mistaken for it when no bus is driven locally.
         let vehicle_smoke_enabled = match smoke_mode {
@@ -1036,8 +1241,17 @@ pub fn collect(
             VehicleSmoke::PlayerOnly => player_first && k == 0,
             VehicleSmoke::Off => false,
         };
-        for t in &v.trailers {
-            particle_sprites_filtered(&t.particles, &mut scene.smoke, &mut scene.coronas, vehicle_smoke_enabled);
+        let smoke_range = if v.ai_visuals {
+            corona_range.max(CORONA_RANGE)
+        } else {
+            unseen_light_range.min(corona_range.max(CORONA_RANGE))
+        };
+        if d <= smoke_range {
+            for t in &v.trailers {
+                let corona_start = scene.coronas.len();
+                particle_sprites_filtered(&t.particles, &mut scene.smoke, &mut scene.coronas, vehicle_smoke_enabled);
+                fade_coronas(&mut scene.coronas[corona_start..], distance_visibility(d, smoke_range));
+            }
         }
     }
     crate::puddles::keep_out_of_cab(vehicles, camera_pos, &mut scene.smoke, vehicle_smoke);

@@ -16,6 +16,7 @@ import { GamesPage } from './pages/games.js';
 import { TutorialsPage } from './pages/tutorials.js';
 import { TimetablePage } from './pages/timetable.js';
 import { SetupPage } from './pages/setup.js';
+import { LiveryStudioPage } from './pages/livery-studio.js';
 import { MobileApp } from './mobile/mobile.js';
 import { GameEndDialogs, watchGameEnds } from './crash.js';
 import { UpdateDialog, startUpdates } from './updates.js';
@@ -27,7 +28,7 @@ if (PHONE) document.documentElement.classList.add('phone');
 
 const GROUPS = [
   ['Play', [['drive', 'Drive', 'bus', DrivePage], ['multiplayer', 'Multiplayer', 'users', MultiplayerPage], ['games', 'Running games', 'gamepad', GamesPage]]],
-  ['Content', [['mods', 'Mods', 'puzzle', ModsPage], ['timetable', 'Timetable', 'clock', TimetablePage]]],
+  ['Content', [['mods', 'Mods', 'puzzle', ModsPage], ['timetable', 'Timetable', 'clock', TimetablePage], ['livery-studio', 'Livery Studio', 'bus', LiveryStudioPage]]],
   ['Options', [['settings', 'Settings', 'sliders', SettingsPage], ['controls', 'Controls', 'keyboard', ControlsPage], ['setup', 'Setup', 'folder', SetupPage]]],
   ['Help', [['tutorials', 'Tutorials', 'book', TutorialsPage]]],
 ];

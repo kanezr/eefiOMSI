@@ -6,6 +6,7 @@ const OPTIONS = {
   'Map note': () => labelled(/^Add a note$/) || one('.page-drive textarea'),
   Bus: () => labelled(/^Change bus$/) || one('.page-drive .bus-list'),
   Livery: () => labelled(/^Preview next livery$/) || one('.page-drive .livery .select'),
+  'Paint this bus': () => labelled(/^Paint this bus$/),
   'Fleet number': () => field(/^Fleet number$/),
   'Custom fleet number': () => one('.page-drive input[placeholder="Custom"]'),
   'Number plate': () => field(/^Number plate$/),

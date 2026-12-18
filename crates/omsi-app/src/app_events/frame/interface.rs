@@ -135,7 +135,7 @@ impl App {
         }
         self.service_msg = self.service_msg.take().filter(|(_, l)| *l > 0.0);
         if let Some(lan) = self.net.lan.as_ref() {
-            for t in lan::hud_lines(lan).into_iter().chain(self.sound.voice.as_ref().and_then(|v| v.hud_line())) {
+            for t in lan::hud_lines(lan) {
                 say(t.clone(), t, NoticeKind::Info);
             }
         }
@@ -225,6 +225,7 @@ impl App {
             if nav_hidden {
                 nav.enabled = false;
             }
+            nav.set_screen(p.and_then(|p| navigator::Screen::of_vehicle(&p.vehicle, &p.render)));
             if let Some(w) = self.world.as_ref() {
                 nav.start_map(w.clone());
             }
@@ -404,9 +405,6 @@ impl App {
             });
             ui.chat.hidden = self.net.remotes.chat.hidden;
             let mut tags = if self.settings.name_tags {
-                let voice = self.sound.voice.as_ref();
-                let speaks = |name: &str, id: u32| voice.is_some_and(|v| v.speaks(name, id));
-                let on_radio = |name: &str, id: u32| voice.is_some_and(|v| v.on_radio(name, id));
                 let rig = (self.settings.triple.enabled
                     && !self.settings.vr_requested())
                 .then(|| {
@@ -425,8 +423,6 @@ impl App {
                             s.config.width as f32,
                             h,
                             rig.as_ref(),
-                            &speaks,
-                            &on_radio,
                         )
                     })
                     .unwrap_or_default()

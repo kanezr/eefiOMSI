@@ -257,6 +257,8 @@ pub(super) fn select_options(key: &str) -> Vec<(&'static str, &'static str)> {
         "render_scale" => vec![("auto", "Auto"), ("1", "100%"), ("0.85", "85%"), ("0.75", "75%"), ("0.67", "67%"), ("0.5", "50%")],
         "anisotropy" => vec![("1", "Off"), ("2", "2x"), ("4", "4x"), ("8", "8x"), ("16", "16x")],
         "shadow_size" => vec![("1024", "1024"), ("2048", "2048"), ("4096", "4096")],
+        "shadow_distance" => vec![("0", "Auto (700 m)"), ("300", "300 m"), ("500", "500 m"), ("700", "700 m"), ("900", "900 m"), ("1200", "1200 m"), ("1500", "1500 m")],
+        "light_distance" => vec![("0", "Auto (existing ranges)"), ("300", "300 m"), ("600", "600 m"), ("900", "900 m"), ("1200", "1200 m"), ("1500", "1500 m"), ("2000", "2000 m"), ("2500", "2500 m"), ("3000", "3000 m")],
         "shadow_casters" => vec![("all", "Every solid mesh"), ("omsi", "[shadow] meshes, as OMSI")],
         "max_fps" => vec![("0", "Screen refresh rate"), ("30", "30 fps"), ("45", "45 fps"), ("60", "60 fps"), ("120", "120 fps"), ("144", "144 fps"), ("1000", "Unlimited")],
         "view_distance" => vec![("auto", "Default (1200 m)"), ("600", "600 m - fastest"), ("900", "900 m"), ("1200", "1200 m"), ("1500", "1500 m"), ("2000", "2000 m"), ("2500", "2500 m")],
@@ -384,6 +386,9 @@ pub(super) fn text_in_mode(text: &str, mode: &str) -> crate::settings::Settings 
 
 pub(super) fn sync_live(app: &mut App) {
     let s = &app.settings;
+    if let Some(renderer) = app.renderer.as_mut() {
+        renderer.options.shadow_distance = s.shadow_distance;
+    }
     if let Some(w) = app.world.as_ref() {
         w.settings.set_sound_scenery(s.vol_scenery);
     }

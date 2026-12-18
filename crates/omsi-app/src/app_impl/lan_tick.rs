@@ -7,10 +7,7 @@ impl App {
     /// vehicle for each of them.
     pub(crate) fn tick_lan(&mut self, dt: f32) {
         let walker = self.walker_pose();
-        let radio_keyed = self.voice_radio_held();
         let Some(lan) = self.net.lan.as_mut() else {
-            // (the session is over: the plugin is told so)
-            self.sound.voice = None;
             if let Some(p) = self.player.as_mut() {
                 for texture in &mut p.vehicle.host.script_textures {
                     texture.disable_network_snapshot();
@@ -33,7 +30,6 @@ impl App {
             tour: self.session.duty.as_ref().map(|d| format!("{}/{}", d.line, d.tour)),
             walker,
             inside_of: self.net.inside_remote,
-            radio_keyed,
             figure: self.player.as_ref().and_then(|p| p.driver.as_ref()).map(|d| d.human_type().def.path.clone()),
             drawn: self.world.is_some() && self.renderer.is_some() && self.scene.is_some(),
         };
@@ -91,7 +87,6 @@ impl App {
             self.lan_command(from, &text);
         }
         crate::admin_panel::tick(self);
-        self.tick_voice(dt);
     }
 
     /// A command another player's game sent ours (`LanSession::command`): read by the session
@@ -120,17 +115,6 @@ impl App {
                         p.vehicle.trigger(&ev);
                     }
                     None => log::info!("LAN: player {from} asked for switch {ev} of our bus from outside it, or for one only the driver works: ignored"),
-                }
-            }
-            // the voice server of the session (`voice`): asked of the host, told by it
-            Command::VoiceAsked => {
-                if let Some(l) = self.net.lan.as_mut().filter(|l| l.role == omsi_net::Role::Host) {
-                    l.command(from, &crate::voice::VoiceServer::command(crate::voice::hosted().as_ref()));
-                }
-            }
-            Command::Voice(server) => {
-                if let Some(v) = self.sound.voice.as_mut() {
-                    v.set_server(server);
                 }
             }
             command => crate::admin::carry_out(self, from, command),

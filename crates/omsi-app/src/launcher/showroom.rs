@@ -10,8 +10,9 @@
 //! is ready, so the picture never goes blank while switching.
 
 use super::super::*;
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use omsi_render::{Camera, Lighting, Renderer, Scene};
+use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Receiver};
 
 /// What the showroom shows.
@@ -25,6 +26,12 @@ pub struct Look {
     /// Minutes of the day, and the date.
     pub time: i32,
     pub date: String,
+    pub studio: bool,
+    pub studio_project: Option<String>,
+}
+
+fn same_scene(a: &Look, b: &Look) -> bool {
+    a.bus == b.bus && a.paint == b.paint && a.map == b.map && a.root == b.root && a.studio == b.studio && a.studio_project == b.studio_project
 }
 
 struct Ready {
@@ -43,11 +50,73 @@ struct Shown {
     vehicle: Option<omsi_sim::VehicleInstance>,
     render: Option<scene::VehicleRender>,
     trailers: Vec<scene::VehicleRender>,
+    studio: Option<super::studio::Studio>,
+    studio_error: Option<String>,
     /// Centre and size of the bus (its bounding box).
     centre: glam::Vec3,
     length: f32,
     weather: omsi_content::weather::Weather,
     lighting: Lighting,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LightingPreset {
+    #[default]
+    Studio,
+    Daylight,
+    Night,
+}
+
+impl LightingPreset {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Studio => "studio",
+            Self::Daylight => "daylight",
+            Self::Night => "night",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "studio" => Some(Self::Studio),
+            "daylight" => Some(Self::Daylight),
+            "night" => Some(Self::Night),
+            _ => None,
+        }
+    }
+
+    fn apply(self, mut lighting: Lighting) -> Lighting {
+        match self {
+            Self::Studio => {}
+            Self::Daylight => {
+                lighting.sun_dir = Vec3::new(0.25, -0.3, 0.92).normalize();
+                lighting.sun_intensity = 1.0;
+                lighting.sun_color = Vec3::new(1.0, 0.98, 0.92);
+                lighting.secondary = Vec3::new(0.3, 0.34, 0.4);
+                lighting.ambient = Vec3::new(0.2, 0.22, 0.27);
+                lighting.sky_color = Vec3::new(0.58, 0.74, 0.96);
+                lighting.night = 0.0;
+                lighting.night_maps = Some(0.0);
+                lighting.sky_weights = [1.0, 0.0, 0.0];
+                lighting.shadows = true;
+            }
+            Self::Night => {
+                lighting.sun_dir = Vec3::new(-0.3, -0.45, 0.84).normalize();
+                lighting.sun_intensity = 0.32;
+                lighting.sun_color = Vec3::new(1.0, 0.63, 0.34);
+                lighting.secondary = Vec3::new(0.18, 0.12, 0.09);
+                lighting.ambient = Vec3::new(0.13, 0.12, 0.18);
+                lighting.sky_color = Vec3::new(0.055, 0.075, 0.14);
+                lighting.fog_color = Vec3::new(0.06, 0.075, 0.12);
+                lighting.night = 1.0;
+                lighting.night_maps = Some(1.0);
+                lighting.sky_weights = [0.0, 0.0, 1.0];
+                lighting.shadows = false;
+                lighting.night_brightness = 0.1;
+            }
+        }
+        lighting
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,6 +208,7 @@ pub struct Showroom {
     /// Bumped at every drawing of the picture (the launcher shows an unchanged one only once).
     pub drawn: u64,
     fresh_light: bool,
+    lighting_preset: LightingPreset,
 }
 
 /// Names the bus whose preview is being read and placed, until it is in the picture.
@@ -226,6 +296,7 @@ impl Showroom {
             generation: 0,
             drawn: 0,
             fresh_light: true,
+            lighting_preset: LightingPreset::Studio,
         }
     }
 
@@ -340,7 +411,7 @@ impl Showroom {
             let loading = self.loading.as_ref().map(|l| &l.0);
             if shown != Some(&w) && loading != Some(&w) && self.loading.is_none() && self.failed.as_ref() != Some(&w) {
                 // only the time or weather changed: the preview does not show them
-                let same_bus = shown.map(|s| s.bus == w.bus && s.paint == w.paint && s.map == w.map && s.root == w.root).unwrap_or(false);
+                let same_bus = shown.map(|s| same_scene(s, &w)).unwrap_or(false);
                 if same_bus {
                     if let Some(s) = self.shown.as_mut() {
                         s.look = w.clone();
@@ -351,6 +422,15 @@ impl Showroom {
             }
         }
         self.busy = self.loading.is_some();
+        if let Some(shown) = self.shown.as_mut() {
+            if let Some(studio) = shown.studio.as_mut() {
+                match studio.apply_completed(renderer, &mut shown.scene) {
+                    Ok(true) => self.dirty = true,
+                    Ok(false) => {}
+                    Err(error) => shown.studio_error = Some(error),
+                }
+            }
+        }
         // camera
         self.idle += dt;
         if self.auto_turn && self.view == PreviewView::Outside && self.idle > 4.0 {
@@ -445,6 +525,27 @@ impl Showroom {
             t.init_text_textures(&mut world.fonts.lock(), &|p| omsi_texture::decode_file(p).ok().map(|i| (i.width, i.height, i.rgba)));
         }
         vehicle.update(1.0 / 30.0);
+        let (studio, studio_error) = if r.look.studio {
+            match super::studio::Studio::new(
+                &scene,
+                &vehicle,
+                &render,
+                &trailers,
+                r.scheme,
+                &r.look.root,
+                &r.look.bus,
+                &r.look.paint,
+                r.look.studio_project.as_deref(),
+            ) {
+                Ok(studio) => (Some(studio), None),
+                Err(error) => {
+                    log::warn!("Livery Studio: {error}");
+                    (None, Some(error))
+                }
+            }
+        } else {
+            (None, None)
+        };
         // the bus's size from its bounding box (with the rear section behind it)
         let bb = r.vt.def.bounding_box.unwrap_or([2.5, 12.0, 3.0, 0.0, 0.0, 1.5]);
         let mut length = bb[1];
@@ -457,10 +558,188 @@ impl Showroom {
             length = total;
         }
         add_studio(renderer, &mut scene, glam::Vec2::new(centre.x, centre.y), length, super::showroom_enhanced(&crate::settings::Settings::load()));
-        let lighting = lighting_for(&args, &weather, &sky);
+        let lighting = self.lighting_preset.apply(lighting_for(&args, &weather, &sky));
         log::info!("showroom: {} ({} meshes, {:.1} m long) placed in {:.2} s", r.look.bus, render.instances.len(), length, t0.elapsed().as_secs_f64());
         let _ = std::fs::remove_file(placing_mark());
-        Shown { look: r.look, scene, world: Some(world), vehicle: Some(vehicle), render: Some(render), trailers, centre, length, weather, lighting }
+        Shown { look: r.look, scene, world: Some(world), vehicle: Some(vehicle), render: Some(render), trailers, studio, studio_error, centre, length, weather, lighting }
+    }
+
+    pub fn livery_targets(&self) -> Vec<Value> {
+        self.shown
+            .as_ref()
+            .and_then(|shown| shown.studio.as_ref())
+            .map(super::studio::Studio::targets)
+            .unwrap_or_default()
+    }
+
+    pub fn livery_guides(&self, aspect: f32) -> Vec<Value> {
+        if self.view != PreviewView::Outside || !aspect.is_finite() || aspect <= 0.0 {
+            return Vec::new();
+        }
+        let Some(shown) = self.shown.as_ref() else { return Vec::new() };
+        let Some(studio) = shown.studio.as_ref() else { return Vec::new() };
+        let Ok(camera) = self.outside_camera(aspect) else { return Vec::new() };
+        let dims = studio.guide_bounds();
+        let x = if camera.position.x as f32 >= dims.middle_x() { dims.max.x } else { dims.min.x };
+        let mid_z = (dims.min.z + dims.max.z) * 0.5;
+        let window_z = dims.window.filter(|z| *z > dims.min.z && *z < dims.max.z).unwrap_or(mid_z);
+        let definitions = [
+            ("windows", Vec3::new(x, dims.min.y, window_z), Vec3::new(x, dims.max.y, window_z)),
+            ("level", Vec3::new(x, dims.min.y, mid_z), Vec3::new(x, dims.max.y, mid_z)),
+            ("center", Vec3::new(dims.middle_x(), dims.min.y, dims.max.z), Vec3::new(dims.middle_x(), dims.max.y, dims.max.z)),
+            ("front", Vec3::new(x, dims.min.y, dims.min.z), Vec3::new(x, dims.min.y, dims.max.z)),
+            ("rear", Vec3::new(x, dims.max.y, dims.min.z), Vec3::new(x, dims.max.y, dims.max.z)),
+        ];
+        let view_proj = camera.view_proj(aspect, camera.position);
+        definitions
+            .into_iter()
+            .map(|(name, start, end)| {
+                let project = |point: Vec3| {
+                    let ndc = view_proj.project_point3((point.as_dvec3() - camera.position).as_vec3());
+                    [(ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5]
+                };
+                json!({ "name": name, "points": [project(start), project(end)] })
+            })
+            .collect()
+    }
+
+    pub fn lighting_preset_name(&self) -> &'static str {
+        self.lighting_preset.name()
+    }
+
+    pub fn livery_painting(&self) -> bool {
+        self.shown.as_ref().and_then(|shown| shown.studio.as_ref()).is_some_and(super::studio::Studio::painting)
+    }
+
+    pub fn livery_state(&self) -> Result<Value, String> {
+        let shown = self.shown.as_ref().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        if let Some(error) = &shown.studio_error {
+            return Err(error.clone());
+        }
+        shown.studio.as_ref().map(super::studio::Studio::state).ok_or_else(|| "Open the Livery Studio to edit this bus.".into())
+    }
+
+    pub fn livery_action(&mut self, renderer: &Renderer, action: &str, data: &Value) -> Result<Value, String> {
+        if action == "studio_lighting" {
+            let name = data.get("preset").and_then(Value::as_str).ok_or_else(|| "Choose a showroom lighting preset.".to_string())?;
+            let preset = LightingPreset::parse(name).ok_or_else(|| format!("Unknown showroom lighting preset: {name}"))?;
+            let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+            let studio = shown.studio.as_ref().ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to change showroom lighting.".into()))?;
+            let args = args_for(&shown.look);
+            let sky = crate::weather_setup::SkyState { clouds: None, model: None, look: args.session_settings };
+            shown.lighting = preset.apply(lighting_for(&args, &shown.weather, &sky));
+            let state = studio.state();
+            self.lighting_preset = preset;
+            self.fresh_light = true;
+            self.dirty = true;
+            return Ok(state);
+        }
+        let property = data.get("property").and_then(Value::as_str).unwrap_or("");
+        let surface_action = matches!(action, "brush_stroke" | "pen_path" | "move_surface")
+            || (action == "preview_layer" && matches!(property, "brush_stroke" | "pen_path" | "move_surface"));
+        let camera = if surface_action {
+            let aspect = data.get("aspect").and_then(Value::as_f64).ok_or_else(|| "Missing surface view size.".to_string())? as f32;
+            if !aspect.is_finite() || !(0.1..=10.0).contains(&aspect) {
+                return Err("Invalid surface view size.".into());
+            }
+            Some(self.outside_camera(aspect)?)
+        } else {
+            None
+        };
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        let studio = shown.studio.as_mut().ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to edit this bus.".into()))?;
+        let mut resolved = data.clone();
+        if let Some(camera) = camera {
+            let points = data.get("screenPoints").and_then(Value::as_array).ok_or_else(|| "No surface points were provided.".to_string())?;
+            if points.is_empty() || points.len() > 2048 {
+                return Err("A surface action must contain between 1 and 2048 points.".into());
+            }
+            let aspect = data.get("aspect").and_then(Value::as_f64).ok_or_else(|| "Missing surface view size.".to_string())? as f32;
+            if !aspect.is_finite() || !(0.1..=10.0).contains(&aspect) {
+                return Err("Invalid surface view size.".into());
+            }
+            if (action == "move_surface" || (action == "preview_layer" && property == "move_surface")) && points.len() != 1 {
+                return Err("Move actions require exactly one screen point.".into());
+            }
+            let mut hits = Vec::new();
+            for point in points {
+                let x = point.get("x").and_then(Value::as_f64).ok_or_else(|| "Invalid horizontal screen coordinate.".to_string())? as f32;
+                let y = point.get("y").and_then(Value::as_f64).ok_or_else(|| "Invalid vertical screen coordinate.".to_string())? as f32;
+                if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                    return Err("Screen coordinates must be between 0 and 1.".into());
+                }
+                let (origin, direction) = camera.ray(x * 2.0 - 1.0, 1.0 - y * 2.0, aspect, DVec3::ZERO);
+                if let Some((point, normal)) = studio.hit(origin, direction) {
+                    hits.push(json!({ "point": point.to_array(), "normal": normal.to_array() }));
+                }
+            }
+            if hits.is_empty() {
+                return Err("The stroke did not hit a paintable bus surface.".into());
+            }
+            resolved["hits"] = json!(hits);
+        }
+        let state = studio.action(renderer, &mut shown.scene, action, &resolved)?;
+        self.dirty = true;
+        Ok(state)
+    }
+
+    fn outside_camera(&self, aspect: f32) -> Result<Camera, String> {
+        if self.view != PreviewView::Outside {
+            return Err("Switch to the outside view before painting on the bus.".into());
+        }
+        let shown = self.shown.as_ref().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        let fov = 30.0f32;
+        let half_v = (fov.to_radians() * 0.5).tan();
+        let free = ((1.0 - self.focus_now) * 2.0).clamp(0.3, 1.0);
+        let fit = (shown.length * 0.5 + 1.0) / (half_v * aspect * free * 0.92).max(0.1);
+        let fit_v = (shown.centre.z.max(1.0) * 1.3 + 1.0) / half_v.max(0.05);
+        let dist = (fit.max(fit_v) * self.zoom).max(8.0);
+        let (sy, cy) = self.yaw.to_radians().sin_cos();
+        let (sp, cp) = self.pitch.to_radians().sin_cos();
+        let target = DVec3::new(shown.centre.x as f64, shown.centre.y as f64, (shown.centre.z * 0.75) as f64);
+        let dir = DVec3::new((sy * cp) as f64, (cy * cp) as f64, -sp as f64);
+        let mut position = target - dir * dist as f64;
+        position.z = position.z.max(0.6);
+        let cove = Cove::of(shown.length);
+        let offset = glam::Vec2::new(position.x as f32 - shown.centre.x, position.y as f32 - shown.centre.y).length();
+        position.z = position.z.max(cove.height_at(offset.min(cove.flat + cove.round - 2.0)) as f64 + 1.0);
+        let side = (self.focus_now - 0.5) * 2.0 * half_v * aspect;
+        Ok(Camera {
+            position,
+            yaw: self.yaw - side.atan().to_degrees(),
+            pitch: -self.pitch,
+            roll: 0.0,
+            fov_deg: fov,
+            near: 0.2,
+            far: 6000.0,
+        })
+    }
+
+    pub fn livery_save(&mut self) -> Result<Value, String> {
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        shown
+            .studio
+            .as_mut()
+            .ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to save this bus.".into()))?
+            .save()
+    }
+
+    pub fn livery_export(&mut self) -> Result<Value, String> {
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        shown
+            .studio
+            .as_mut()
+            .ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to export this bus.".into()))?
+            .start_export()
+    }
+
+    pub fn livery_export_poll(&mut self) -> Result<Value, String> {
+        let shown = self.shown.as_mut().ok_or_else(|| "The bus preview is not ready yet.".to_string())?;
+        shown
+            .studio
+            .as_mut()
+            .ok_or_else(|| shown.studio_error.clone().unwrap_or_else(|| "Open the Livery Studio to export this bus.".into()))?
+            .poll_export()
     }
 
     /// The picture of the bus at `w` x `h` pixels, drawn again when something changed.
@@ -610,7 +889,8 @@ impl Showroom {
         if let Some(s) = self.shown.as_mut() {
             let args = args_for(&s.look);
             let sky = crate::weather_setup::SkyState { clouds: None, model: None, look: args.session_settings };
-            s.lighting = lighting_for(&args, &s.weather, &sky);
+            let lighting = lighting_for(&args, &s.weather, &sky);
+            s.lighting = self.lighting_preset.apply(lighting);
             self.fresh_light = true;
             self.dirty = true;
         }
@@ -681,8 +961,40 @@ mod tests {
         assert!(w.fog.0 >= 10_000.0);
     }
 
+    #[test]
+    fn lighting_presets_keep_studio_baseline_and_distinguish_day_and_night() {
+        let baseline = Lighting::default();
+        let studio = LightingPreset::Studio.apply(baseline.clone());
+        assert_eq!(studio.sun_dir, baseline.sun_dir);
+        assert_eq!(studio.sun_intensity, baseline.sun_intensity);
+        assert_eq!(studio.ambient, baseline.ambient);
+        let baseline_sun = baseline.sun_intensity;
+        let daylight = LightingPreset::Daylight.apply(baseline.clone());
+        assert_eq!(daylight.night, 0.0);
+        assert!(daylight.sun_intensity > baseline_sun);
+        let night = LightingPreset::Night.apply(baseline);
+        assert_eq!(night.night, 1.0);
+        assert_eq!(night.night_maps, Some(1.0));
+        assert_eq!(night.sky_weights, [0.0, 0.0, 1.0]);
+        assert!(!night.shadows);
+    }
+
     fn look(bus: &str) -> Look {
         Look { bus: bus.into(), ..Look::default() }
+    }
+
+    #[test]
+    fn changing_the_studio_project_reloads_even_when_the_base_paint_is_the_same() {
+        let mut current = look("bus.bus");
+        current.studio = true;
+        current.paint = "Standard".into();
+        current.studio_project = Some("old-project".into());
+        let mut selected = current.clone();
+        selected.studio_project = Some("exported-project".into());
+
+        assert!(!same_scene(&current, &selected));
+        selected.studio_project = current.studio_project.clone();
+        assert!(same_scene(&current, &selected));
     }
 
     #[test]

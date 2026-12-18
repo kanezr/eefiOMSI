@@ -423,6 +423,8 @@ pub struct Navigator {
     /// Seconds of delay the jams ahead on the route cost.
     jam_cost: f32,
     first: bool,
+    screen: Option<Screen>,
+    screen_state: screen::ScreenState,
 }
 
 /// The duty as the navigator shows it: line, terminus, the stops from the next one on,
@@ -583,6 +585,8 @@ impl Navigator {
             dist_t: 0.0,
             jam_cost: 0.0,
             first: true,
+            screen: None,
+            screen_state: Default::default(),
         }
     }
 
@@ -1122,7 +1126,7 @@ impl Navigator {
             self.release_city_resources(renderer, scene);
         }
         // (with the navigator off the route is still followed for OMSI 2's arrows)
-        if !self.enabled && !self.city.open && !self.arrows && self.shown < 0.01 {
+        if !self.enabled && !self.city.open && !self.arrows && self.shown < 0.01 && !self.screen_wants_frame() {
             return;
         }
         let target = if self.enabled { 1.0 } else { 0.0 };
@@ -1208,6 +1212,8 @@ impl Navigator {
             self.update_place(f.bus.truncate());
         }
         self.first = false;
+        self.pace();
+        self.frame_screen(renderer, scene, f);
         if !self.enabled && self.shown < 0.01 {
             self.panel_rect = [0.0; 4];
             // (followed for the route arrows alone, with the city map shut: nothing to draw)
@@ -1230,15 +1236,14 @@ impl Navigator {
         // (the widget's own size on top: `nav_size`, dragged at its corner)
         let pw = (base * f.ui_scale * self.size.clamp(0.6, 2.0)).min((sh * 0.7).max(300.0) * self.size.clamp(1.0, 2.0)).min(sw * 0.92).round();
         let map_h = (pw * 0.8).round();
-        let s = pw / 360.0;
-        let sched = if self.schedule { (f.stops.len().clamp(1, 5) as f32 * 22.0 + 12.0) * s } else { 0.0 };
+        let look = panel::PanelLook::hud(self, pw);
+        let s = look.scale;
+        let sched = self.stop_list_height(s, f.stops.len(), look.schedule);
         let ph = (map_h + self.place_row_height(s) + sched).round();
         let (w, h) = (pw as u32, ph as u32);
         let (x0, y0) = self.panel_origin((sw, sh), (pw, ph), f.touch, f.info_rect, f.touch_gap);
 
-        if self.gpu.is_none() {
-            self.gpu = Some(Gpu::with_depth(&renderer.device, renderer.format(), map_samples(), self.atlas.size));
-        }
+        self.ensure_gpu(renderer);
         let resized = self.target.map(|t| (t.1, t.2) != (w, h)).unwrap_or(true);
         if resized {
             if let Some((t, _, _)) = self.target.take() {
@@ -1251,15 +1256,10 @@ impl Navigator {
         }
         let (tex, _, _) = self.target.unwrap();
         let Some(view) = renderer.texture_view(scene, tex) else { return };
-        let now = std::time::Instant::now();
-        if let Some(dt) = self.last_frame.replace(now).map(|t| (now - t).as_secs_f32()).filter(|dt| *dt < 0.1) {
-            self.frame_dt += (dt - self.frame_dt) * ease(dt, 0.5) as f32;
-        }
-        self.draw_every = draw_every(self.draw_every, self.frame_dt);
         self.frames_since_drawn = self.frames_since_drawn.saturating_add(1);
         if !self.city.open && (resized || self.frames_since_drawn >= self.draw_every) {
             self.frames_since_drawn = 0;
-            self.draw(renderer, &view, (w, h), map_h, f);
+            self.draw(renderer, &view, (w, h), map_h, &look, None, f);
         }
         // (the small navigator steps aside while the city map is open)
         if !self.city.open {
@@ -1313,6 +1313,8 @@ mod surface;
 pub use omsi_mapdraw::style;
 pub use omsi_mapdraw as mapmesh;
 mod panel;
+mod screen;
+pub use screen::Screen;
 mod live;
 mod build;
 pub use build::{Built, MapGround};

@@ -768,7 +768,6 @@ impl Offscreen<'_> {
                 tour: duty.as_ref().map(|d| format!("{}/{}", d.line, d.tour)),
                 walker: None,
                 inside_of: None,
-                radio_keyed: false,
                 figure: player.as_ref().and_then(|p| p.driver.as_ref()).map(|d| d.human_type().def.path.clone()),
                 drawn: true,
             };

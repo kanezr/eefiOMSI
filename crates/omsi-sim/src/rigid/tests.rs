@@ -137,6 +137,48 @@ fn a_brake_beyond_the_grip_locks_the_wheels() {
     }
 }
 
+#[test]
+fn improved_physics_uses_script_torque_and_slip_forces_before_wheel_lockup() {
+    let g = road(1e9, 0.0);
+    let mut rb = RigidBody::from_definition_with_bouncy(&bus(), &[], true);
+    rb.place(DVec3::ZERO, 0.0);
+    run(&mut rb, 3.0, 0.0, 5000.0, &g);
+    run(&mut rb, 1.0, 12_000.0, 0.0, &g);
+    assert!(rb.forward_speed() > 0.5, "scripted drive torque did not move the bus: {}", rb.forward_speed());
+
+    rb.velocity = Vec3::Y * 12.0;
+    for wheel in &mut rb.wheels {
+        wheel.spin = 12.0 / wheel.radius;
+        wheel.locked = false;
+        wheel.slipping = false;
+    }
+    run(&mut rb, 0.8, 0.0, 60_000.0, &g);
+    assert!(rb.wheels.iter().any(|wheel| wheel.locked), "no wheel locked under excessive brake force");
+    assert!(rb.forward_speed() > 0.5, "the bus stopped before the locked-wheel state was observable");
+}
+
+#[test]
+fn improved_physics_cornering_slip_generates_yaw_and_load_transfer() {
+    let g = road(1e9, 0.0);
+    let mut rb = RigidBody::from_definition_with_bouncy(&bus(), &[], true);
+    rb.place(DVec3::ZERO, 0.0);
+    run(&mut rb, 3.0, 0.0, 5000.0, &g);
+    rb.velocity = Vec3::Y * 6.0;
+    for wheel in &mut rb.wheels {
+        wheel.spin = 6.0 / wheel.radius;
+    }
+
+    let heading_before = rb.heading_pitch_bank().0;
+    for _ in 0..120 {
+        rb.step(1.0 / 60.0, 0.0, &[0.0; 4], 0.5, &g);
+    }
+    let heading_after = rb.heading_pitch_bank().0;
+    let left_load: f32 = rb.wheels.iter().step_by(2).map(|wheel| wheel.load).sum();
+    let right_load: f32 = rb.wheels.iter().skip(1).step_by(2).map(|wheel| wheel.load).sum();
+    assert!((heading_after - heading_before).abs() > 1.0, "slip forces did not turn the bus: {heading_before} -> {heading_after}");
+    assert!((left_load - right_load).abs() > 100.0, "cornering did not transfer wheel load: left={left_load}, right={right_load}");
+}
+
 /// The NL202 sits about 0.10 m below its unloaded height - its own `ai_deltaheight` -
 /// with the wheels exactly on the road.
 #[test]
@@ -184,24 +226,47 @@ fn bouncy_suspension_settles_on_a_flat_spline() {
 }
 
 #[test]
-fn bouncy_suspension_damps_buses_with_low_configured_damping() {
-    let g = road(1e9, 0.0);
-    let mut definition = bus();
-    for axle in &mut definition.axles {
-        axle.damper = 0.05;
-    }
-    let mut rb = RigidBody::from_definition_with_bouncy(&definition, &[], true);
+fn improved_physics_crosses_a_kerb_without_bouncing_above_its_new_ride_height() {
+    let flat = road(1e9, 0.0);
+    let kerb = road(6.0, 0.15);
+    let mut rb = RigidBody::from_definition_with_bouncy(&bus(), &[], true);
     rb.place(DVec3::ZERO, 0.0);
-    rb.velocity.z = 0.1;
-    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-    for frame in 0..240 {
-        rb.step(1.0 / 60.0, 0.0, &[5000.0; 4], 0.0, &g);
-        if frame >= 180 {
-            low = low.min(rb.origin().z);
-            high = high.max(rb.origin().z);
-        }
+    run(&mut rb, 3.0, 0.0, 5000.0, &flat);
+    let z0 = rb.origin().z;
+    let speed = 30.0 / 3.6;
+    rb.velocity = Vec3::Y * speed;
+    for wheel in &mut rb.wheels {
+        wheel.spin = speed / wheel.radius;
     }
-    assert!(high - low < 0.001, "body kept bouncing on a fixed flat road: {:.6} m", high - low);
+
+    let mut highest = z0;
+    for _ in 0..(4.0 * 60.0) as usize {
+        rb.step(1.0 / 60.0, 0.0, &[0.0; 4], 0.0, &kerb);
+        highest = highest.max(rb.origin().z);
+    }
+
+    let raised_ride_height = z0 + 0.15;
+    assert!(rb.origin().y > 12.0, "did not cross the kerb: {:?}", rb.origin());
+    assert!((rb.origin().z - raised_ride_height).abs() < 0.03, "final height {:?}", rb.origin());
+    assert!(highest < raised_ride_height + 0.04, "bounced to {highest:.3} m; target {raised_ride_height:.3} m");
+}
+
+#[test]
+fn improved_physics_preserves_per_axle_springs_dampers_and_script_spring_factors() {
+    let mut definition = bus();
+    definition.axles[0].damper = 0.05;
+    definition.axles[1].damper = 31.0;
+    let mut rb = RigidBody::from_definition_with_bouncy(&definition, &[], true);
+    for (i, wheel) in rb.wheels.iter().enumerate() {
+        let axle = &definition.axles[i / 2];
+        assert_eq!(wheel.spring, axle.spring * 1000.0);
+        assert_eq!(wheel.damper, axle.damper * 1000.0);
+    }
+    rb.wheels[0].spring_factor = 0.25;
+    let expected = rb.wheels[0].rest_load / (rb.wheels[0].spring * 0.25);
+    assert!((rb.wheels[0].rest_compression() - expected).abs() < 1e-6);
+    rb.wheels[0].spring_factor = 0.0;
+    assert_eq!(rb.wheels[0].rest_compression(), BUMP);
 }
 
 /// A 6 cm hump 0.6 m long (a manhole cover's rim, a speed cushion's edge) crossed at

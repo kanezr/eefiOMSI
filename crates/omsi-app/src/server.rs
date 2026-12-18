@@ -51,7 +51,6 @@ pub(crate) fn prepare(args: &mut Args, path: &Path) -> Result<ServerCfg> {
     crate::real_time::set_server_real(cfg.real_time);
     let _ = SERVER_VEHICLES.set(cfg.vehicles.clone());
     cfg.apply_to_mods();
-    let _ = SERVER_VOICE.set(cfg.voice.clone());
     args.map = cfg.map.clone();
     args.time = cfg.time.clone();
     if let Some(d) = &cfg.date {
@@ -109,7 +108,6 @@ pub(crate) use omsi_lan::server_cfg::installed_maps;
 pub(crate) static SERVER_METAR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 /// A dedicated server's voice server (`voice_*` of `server.cfg`).
-pub(crate) use omsi_lan::voice::SERVER_VOICE;
 
 /// A dedicated server's admin and moderator passwords and clock speed (for the host loop).
 pub(crate) static SERVER_ADMIN: std::sync::OnceLock<(String, String, f64)> = std::sync::OnceLock::new();

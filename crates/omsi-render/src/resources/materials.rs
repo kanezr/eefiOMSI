@@ -232,6 +232,8 @@ pub struct MaterialExtra {
     /// 1 when the texture's `.cfg` sidecar carries `[moisture]`/`[puddles]`: the road of a
     /// junction or crossing object gets wet and collects puddles like a spline's.
     pub moisture: f32,
+    /// The share of ordinary snow cover to draw over this material. `None` uses full cover.
+    pub snow_cover: Option<f32>,
     /// `[matl_transmap]` was given, whether or not its file is there: Omsi.exe raises the
     /// material's transmap flag before it reads the name (0x7fbbf4), and with it the
     /// `[matl_envmap]` reflection goes by the texture's alpha instead of the factor.
@@ -619,14 +621,35 @@ impl Renderer {
         nightmap: Option<TextureId>,
         moisture: f32,
     ) -> MaterialId {
-        self.add_material_wet(
+        self.add_terrain_material_extra(
             scene,
             texture,
-            if mask.is_some() {
-                AlphaMode::Test
-            } else {
-                AlphaMode::Opaque
-            },
+            mask,
+            detail,
+            repeats,
+            nightmap,
+            moisture,
+            MaterialExtra::default(),
+        )
+    }
+
+    /// Like [`Self::add_terrain_material`] with additional material settings.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_terrain_material_extra(
+        &self,
+        scene: &mut Scene,
+        texture: Option<TextureId>,
+        mask: Option<TextureId>,
+        detail: Option<(TextureId, f32)>,
+        repeats: f32,
+        nightmap: Option<TextureId>,
+        moisture: f32,
+        extra: MaterialExtra,
+    ) -> MaterialId {
+        self.add_material_inner(
+            scene,
+            texture,
+            if mask.is_some() { AlphaMode::Test } else { AlphaMode::Opaque },
             [1.0; 4],
             false,
             mask.map(|m| (m, true)),
@@ -636,6 +659,7 @@ impl Renderer {
             None,
             [0.0; 3],
             moisture,
+            extra,
         )
     }
 
@@ -653,10 +677,36 @@ impl Renderer {
         nightmap: Option<TextureId>,
         moisture: f32,
     ) -> MaterialId {
+        self.add_terrain_layer_material_extra(
+            scene,
+            texture,
+            mask,
+            detail,
+            repeats,
+            nightmap,
+            moisture,
+            MaterialExtra::default(),
+        )
+    }
+
+    /// Like [`Self::add_terrain_layer_material`] with additional material settings.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_terrain_layer_material_extra(
+        &self,
+        scene: &mut Scene,
+        texture: Option<TextureId>,
+        mask: TextureId,
+        detail: Option<(TextureId, f32)>,
+        repeats: f32,
+        nightmap: Option<TextureId>,
+        moisture: f32,
+        mut extra: MaterialExtra,
+    ) -> MaterialId {
         // The brush mask includes fully transparent road cutouts. Those fragments must
         // never write biased terrain depth over the splines drawn in the next phase:
         // they contribute no colour, but would reject the road and expose the sky.
         // The C++ handler likewise draws painted terrain with depth writes disabled.
+        extra.no_z_write = true;
         self.add_material_inner(
             scene,
             texture,
@@ -670,10 +720,7 @@ impl Renderer {
             None,
             [0.0; 3],
             moisture,
-            MaterialExtra {
-                no_z_write: true,
-                ..MaterialExtra::default()
-            },
+            extra,
         )
     }
 
@@ -846,7 +893,12 @@ impl Renderer {
             sway: extra.sway.map_or([0.0; 4], |s| [1.0, s[0], s[1], s[2]]),
             // (no mask bound - its file missing - no glow: the slot would shine all over)
             // (y: an LED panel's share of its glow, see `MaterialExtra::led_glow`)
-            glow: [if lightmap.is_some() { extra.glow.max(0.0) } else { 0.0 }, extra.led_glow.map_or(1.0, |g| g.clamp(0.0, 1.0)), 0.0, 0.0],
+            glow: [
+                if lightmap.is_some() { extra.glow.max(0.0) } else { 0.0 },
+                extra.led_glow.map_or(1.0, |g| g.clamp(0.0, 1.0)),
+                extra.snow_cover.map_or(1.0, |v| v.clamp(0.0, 1.0)),
+                0.0,
+            ],
         };
         let slot = |t: Option<TextureId>| {
             t.and_then(|t| scene.textures.get(t).map(|g| (t, g.gen)))

@@ -199,7 +199,21 @@ impl Offscreen<'_> {
         } = *self;
         {
             let vehicles = steps::light_vehicles(player_ref.as_ref(), traffic.as_ref(), remotes_off);
-            world_lights(renderer, world, scene, weather, daylight, camera.position, &vehicles, &settings.vehicle_smoke, player_ref.is_some());
+            world_lights(
+                renderer,
+                world,
+                scene,
+                weather,
+                daylight,
+                camera.position,
+                &vehicles,
+                &settings.vehicle_smoke,
+                player_ref.is_some(),
+                lights::LightOptions {
+                    distance: settings.light_distance,
+                    vehicle_spotlights: settings.vehicle_spotlights,
+                },
+            );
             let (kind, rate) = precip_of(weather);
             let mut rn = rain::Rain::new();
             rn.set(kind, rate, world.settings.rain_quality());
@@ -309,6 +323,7 @@ impl Offscreen<'_> {
             // the navigator, as the window shows it (its camera settled first)
             if settings.navigator {
                 let mut nav = navigator::Navigator::new(true, settings.ui_opacity, &settings.navigator_corner);
+                nav.set_screen(navigator::Screen::of_vehicle(&p.vehicle, &p.render));
                 nav.schedule = omsi_cfg::flags::OMSI_NAV_SCHEDULE.is_set();
                 nav.show_ai = settings.nav_ai;
                 nav.show_surface = settings.nav_surface;

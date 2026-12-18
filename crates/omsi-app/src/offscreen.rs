@@ -233,6 +233,7 @@ fn world_lights(
     vehicles: &[&omsi_sim::VehicleInstance],
     vehicle_smoke: &str,
     player_first: bool,
+    options: lights::LightOptions,
 ) {
     lights::upload_corona_textures(renderer);
     world.update_light_map_atlas(renderer, eye);
@@ -240,6 +241,7 @@ fn world_lights(
         world, scene, daylight, eye, vehicles,
         lights::ConeWeather::of(weather, daylight.night),
         lights::VehicleSmoke::from_setting(vehicle_smoke), player_first,
+        options,
     );
     // (and the pictures the lights asked for first now: a picture has the one frame)
     lights::upload_corona_textures(renderer);

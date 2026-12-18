@@ -14,7 +14,6 @@ pub fn is_game_action(name: &str) -> bool {
                 | "quicksave"
                 | "toggel_mouse_ctrl"
                 | "toggel_ctrler"
-                | "voice_radio"
                 | "pax_door_request"
         )
 }

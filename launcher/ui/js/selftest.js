@@ -7,6 +7,7 @@ import { S, set, remembered, remember } from './store.js';
 import { applyTheme, LAUNCHER_LAYOUTS } from './data.js';
 import { t } from './i18n.js';
 import { readRouteMap } from './routemap.js';
+import { GRAPHICS_PROFILE_KEYS, SETTINGS_TABS } from './pages/settings-schema.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -83,6 +84,14 @@ export async function selftest() {
     const dash = document.body.textContent.match(/.{0,20}[\u2010-\u2015\u2212\u2E3A\u2E3B\uFE58\uFF0D\u00B7].{0,20}/);
     if (dash) check(`no dashes on ${page}`, false, dash[0]);
   }
+  const graphicsRows = SETTINGS_TABS.find((x) => x.id === 'graphics').cols.flatMap((col) => col.rows);
+  const lightingSettings = ['shadow_distance', 'light_distance', 'vehicle_spotlights'];
+  check('lighting controls in Graphics tab', lightingSettings.every((key) => graphicsRows.some((row) => row.key === key)));
+  check('lighting controls in graphics profiles', lightingSettings.every((key) => GRAPHICS_PROFILE_KEYS.includes(key)));
+  check('PBR compression in Graphics tab', graphicsRows.some((row) => row.key === 'pbr_texture_compression'));
+  check('PBR compression in graphics profiles', GRAPHICS_PROFILE_KEYS.includes('pbr_texture_compression'));
+  const generalRows = SETTINGS_TABS.find((x) => x.id === 'general').cols.flatMap((col) => col.rows);
+  check('close launcher option in General', generalRows.some((row) => row.key === 'close_launcher_while_game_runs'));
   const layout = remembered('launcher_layout', 'bigmap');
   for (const [other] of LAUNCHER_LAYOUTS) {
     const before = errors.length;

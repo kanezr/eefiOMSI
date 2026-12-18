@@ -88,6 +88,9 @@ const graphics = {
         { type: 'select', key: 'anisotropy', label: 'Anisotropic', options: [['1', 'Off'], ['2', '2x'], ['4', '4x'], ['8', '8x'], ['16', '16x']] },
         // Vanilla draws what OMSI 2 draws: no sun shadows, ambient occlusion or detail grain
         { type: 'select', key: 'shadow_size', label: 'Shadow map', options: [['1024', '1024'], ['2048', '2048'], ['4096', '4096']], when: (s) => !classic(s) },
+        { type: 'select', key: 'shadow_distance', label: 'Shadow distance', options: [['0', 'Auto (700 m)'], ['300', '300 m'], ['500', '500 m'], ['700', '700 m'], ['900', '900 m'], ['1200', '1200 m'], ['1500', '1500 m']], help: 'How far sun shadows are drawn. Longer distances cost more GPU time.', when: (s) => !classic(s) },
+        { type: 'select', key: 'light_distance', label: 'Light distance', options: [['0', 'Auto (existing ranges)'], ['300', '300 m'], ['600', '600 m'], ['900', '900 m'], ['1200', '1200 m'], ['1500', '1500 m'], ['2000', '2000 m'], ['2500', '2500 m'], ['3000', '3000 m']], help: 'How far map, scenery and vehicle lights are collected. Auto keeps their existing ranges.' },
+        { type: 'toggle', key: 'vehicle_spotlights', label: 'Vehicle headlight spotlights', help: 'Adds directional beams to lit vehicles without authored spotlights, including your bus. Can cost performance with many vehicles.' },
         // (Enhanced+ traces its shadows, occlusion and reflections: always on there)
         { type: 'toggle', key: 'ssao', label: 'Ambient occlusion', when: (s) => !classic(s) && !traced(s) },
         { type: 'toggle', key: 'shadows', label: 'Sun shadows', when: (s) => !classic(s) && !traced(s) },
@@ -130,6 +133,7 @@ const graphics = {
         { type: 'toggle', key: 'mirror_hud_every_frame', label: 'Mirror panels every frame' },
         { type: 'select', key: 'video_memory', label: 'Video memory', options: videoMemory, help: 'Everything the game keeps on the graphics card: textures, models and the picture itself. Automatic is nine tenths of the card.' },
         { type: 'toggle', key: 'texture_compression', label: 'Compress textures on loading' },
+        { type: 'toggle', key: 'pbr_texture_compression', label: 'Compress PBR maps (lossy)', help: 'Compress PBR normal and ORM maps to BC7 when supported and the result passes quality checks. Saves VRAM; off by default.' },
         // (off: block formats decoded on loading, for a driver that mishandles them)
         { type: 'toggle', key: 'gpu_texture_compression', label: 'DXT/BC textures stay compressed on the GPU' },
         { type: 'section', title: 'Profiles' },
@@ -386,8 +390,8 @@ const general = {
         // (texts nobody has translated: translated on this machine)
         { type: 'toggle', key: 'machine_translation', label: 'Translate the remaining texts automatically (offline, downloads 620 MB once)' },
         { type: 'toggle', key: 'launcher_rest', label: 'The launcher rests while a game runs (gives the graphics card to the game)' },
+        { type: 'toggle', key: 'close_launcher_while_game_runs', label: 'Close and reopen the launcher with the game', help: 'Exits the desktop launcher after the game starts; a small watcher reopens it after all running game sessions end.', when: (s, p) => !mobile(s, p) },
         { type: 'toggle', key: 'discord_status', label: 'Discord Rich Presence', help: 'Shows the launcher or your map, bus, line and multiplayer status in Discord.' },
-        { type: 'toggle', key: 'voice_chat', label: 'Voice chat through GreenTeaSpeak (multiplayer)', help: 'Players near you are heard from where they stand, when GreenTeaSpeak runs with the openOMSI plugin and the server names a voice server.' },
         // (larger for those who find the texts hard to read, smaller for more of the picture)
         { type: 'slider', key: 'ui_scale', label: 'Game interface size', min: 0.5, max: 2, step: 0.05, def: 1, format: pct, store: r2 },
         { type: 'toggle', key: 'ui_scale_window', label: 'Interface grows with the window' },
@@ -440,6 +444,6 @@ export const SETTINGS_TABS = [graphics, driving, camera, sound, gameplay, genera
 
 /** The settings a saved graphics profile holds (`GRAPHICS_PROFILE_KEYS`). */
 export const GRAPHICS_PROFILE_KEYS = [
-  'graphics', 'msaa', 'render_scale', 'anisotropy', 'shadow_size', 'ssao', 'shadows', 'shadow_casters', 'detail_textures', 'night_brightness', 'led_glow', 'led_mips', 'shadow_blobs', 'reflections', 'clouds', 'cloud_quality', 'rain_quality', 'vehicle_smoke', 'puddles', 'windy_trees',
-  'vsync', 'max_fps', 'view_distance', 'max_obj_dist', 'min_obj_size', 'mirror_size', 'mirror_refresh', 'mirror_quality', 'mirror_hud_every_frame', 'video_memory', 'texture_compression', 'gpu_texture_compression',
+  'graphics', 'msaa', 'render_scale', 'anisotropy', 'shadow_size', 'shadow_distance', 'light_distance', 'vehicle_spotlights', 'ssao', 'shadows', 'shadow_casters', 'detail_textures', 'night_brightness', 'led_glow', 'led_mips', 'shadow_blobs', 'reflections', 'clouds', 'cloud_quality', 'rain_quality', 'vehicle_smoke', 'puddles', 'windy_trees',
+  'vsync', 'max_fps', 'view_distance', 'max_obj_dist', 'min_obj_size', 'mirror_size', 'mirror_refresh', 'mirror_quality', 'mirror_hud_every_frame', 'video_memory', 'texture_compression', 'pbr_texture_compression', 'gpu_texture_compression',
 ];

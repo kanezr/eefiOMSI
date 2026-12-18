@@ -92,6 +92,12 @@ struct Tex {
 
 pub struct Vertices(Option<wgpu::Buffer>, u64);
 
+#[derive(Default)]
+pub struct Attachments {
+    msaa: Option<(wgpu::TextureView, u32, u32)>,
+    depth: Option<(wgpu::TextureView, u32, u32)>,
+}
+
 pub struct Gpu {
     pipeline: wgpu::RenderPipeline,
     /// With a depth buffer: the pipeline of the depth-tested layers, and the buffer.
@@ -123,6 +129,16 @@ impl Gpu {
     /// The same with a depth buffer: layers marked `depth` are depth-tested (see [`Layer::depth`]).
     pub fn with_depth(device: &wgpu::Device, format: wgpu::TextureFormat, samples: u32, atlas_size: u32) -> Gpu {
         Self::make(device, format, samples, atlas_size, true)
+    }
+
+    /// Render with target-specific MSAA and depth attachments instead of the GPU's main ones.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with(&mut self, attachments: &mut Attachments, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, size: (u32, u32), clear: Option<wgpu::Color>, layers: &[Layer], draws: &[Draw]) {
+        std::mem::swap(&mut self.msaa, &mut attachments.msaa);
+        std::mem::swap(&mut self.depth, &mut attachments.depth);
+        self.render(device, queue, encoder, target, size, clear, layers, draws);
+        std::mem::swap(&mut self.msaa, &mut attachments.msaa);
+        std::mem::swap(&mut self.depth, &mut attachments.depth);
     }
 
     fn make(device: &wgpu::Device, format: wgpu::TextureFormat, samples: u32, atlas_size: u32, with_depth: bool) -> Gpu {
@@ -501,5 +517,39 @@ mod tests {
     fn shader_validates() {
         let m = naga::front::wgsl::parse_str(include_str!("ui.wgsl")).expect("parse");
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).expect("valid");
+    }
+
+    #[test]
+    fn a_second_target_keeps_its_attachments_separate() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("no graphics adapter: skipped");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let mut gpu = super::Gpu::with_depth(&device, format, 4, 256);
+        let target = |side: u32| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            }).create_view(&Default::default())
+        };
+        let (panel, screen) = (target(64), target(32));
+        let mut attachments = super::Attachments::default();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.render(&device, &queue, &mut encoder, &panel, (64, 64), None, &[], &[]);
+        gpu.render_with(&mut attachments, &device, &queue, &mut encoder, &screen, (32, 32), None, &[], &[]);
+        assert_eq!(gpu.msaa.as_ref().map(|target| (target.1, target.2)), Some((64, 64)));
+        assert_eq!(gpu.depth.as_ref().map(|target| (target.1, target.2)), Some((64, 64)));
+        assert_eq!(attachments.msaa.as_ref().map(|target| (target.1, target.2)), Some((32, 32)));
+        assert_eq!(attachments.depth.as_ref().map(|target| (target.1, target.2)), Some((32, 32)));
+        queue.submit([encoder.finish()]);
     }
 }

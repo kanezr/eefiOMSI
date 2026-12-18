@@ -235,11 +235,12 @@ fn format_code(f: PixelFormat) -> u8 {
         PixelFormat::Bc2 => 2,
         PixelFormat::Bc3 => 3,
         PixelFormat::Bc7 => 7,
+        PixelFormat::Bc7Unorm => 8,
     }
 }
 
 fn format_of(code: u8) -> Option<PixelFormat> {
-    [PixelFormat::Rgba8, PixelFormat::Bc1, PixelFormat::Bc2, PixelFormat::Bc3, PixelFormat::Bc7].into_iter().find(|&f| format_code(f) == code)
+    [PixelFormat::Rgba8, PixelFormat::Bc1, PixelFormat::Bc2, PixelFormat::Bc3, PixelFormat::Bc7, PixelFormat::Bc7Unorm].into_iter().find(|&f| format_code(f) == code)
 }
 
 fn level_size(f: PixelFormat, w: u32, h: u32, l: usize) -> usize {

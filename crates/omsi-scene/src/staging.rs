@@ -1202,6 +1202,8 @@ pub(super) struct GroundGpu {
     pub(super) ground_repeats: f32,
     /// Whether the map's base ground layer (`ground_id`) carries `[moisture]`/`[puddles]`.
     pub(super) ground_wet: f32,
+    /// Reduced snow cover for a cobblestone base ground texture.
+    pub(super) ground_snow_cover: Option<f32>,
     pub(super) water_mat: MaterialId,
     pub(super) tree_mesh: MeshId,
 }

@@ -231,6 +231,7 @@ pub(crate) fn teleport(app: &mut App, at: glam::DVec3, heading: f64) {
 /// carried out here: our bus, our world, our screen - and the answers the session expects.
 pub(crate) fn carry_out(app: &mut App, from: u32, command: Command) {
     match command {
+        Command::Trigger(_) => {}
         // (host → us) put our bus there
         Command::Teleport { at, heading } => {
             teleport(app, at, heading);
@@ -353,7 +354,6 @@ pub(crate) fn carry_out(app: &mut App, from: u32, command: Command) {
         // (a game hosting by code sent a notice: the player's game showed it)
         Command::NotifySeen(id) => log::info!("LAN: player {from} saw notice {id}"),
         // (the session's own: `lan_command`)
-        Command::Trigger(_) | Command::VoiceAsked | Command::Voice(_) => {}
     }
 }
 

@@ -51,7 +51,7 @@ impl VehicleInstance {
             .get(axle)
             .and_then(|a| a[side])
             .map(|i| self.state.vars[i as usize])
-            .unwrap_or(1.0)
+            .unwrap_or(crate::rigid::EXPERIMENTAL_PHYSICS_CONFIG.default_spring_factor)
     }
 
     /// Set the forward speed (m/s), for tests that need a run-up without the road.
@@ -64,7 +64,8 @@ impl VehicleInstance {
 
     pub(super) fn step_physics(&mut self, dt: f32) {
         let c = self.physics.controls;
-        self.put(self.v_throttle, c.throttle);
+        let script_throttle = self.rigid.as_mut().map_or(c.throttle, |rb| rb.filter_script_throttle(c.throttle, dt));
+        self.put(self.v_throttle, script_throttle);
         self.put(self.v_brake, c.brake);
         self.put(self.v_clutch, c.clutch);
         let m_wheel = self.get(self.v_m_wheel);

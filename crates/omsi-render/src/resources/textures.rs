@@ -162,6 +162,7 @@ pub fn prepare_texture(
         PixelFormat::Bc2 => wgpu::TextureFormat::Bc2RgbaUnormSrgb,
         PixelFormat::Bc3 => wgpu::TextureFormat::Bc3RgbaUnormSrgb,
         PixelFormat::Bc7 => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+        PixelFormat::Bc7Unorm => wgpu::TextureFormat::Bc7RgbaUnorm,
     };
     let (w, h) = (data.width.max(1), data.height.max(1));
     if data.levels.is_empty()
@@ -492,6 +493,7 @@ impl Renderer {
     /// The PBR set found beside diffuse texture `diffuse` (`omsi_texture::pbr`): its maps up
     /// (as data, not colours) and known to the materials made with that texture from now on.
     pub fn add_pbr_maps(&self, scene: &mut Scene, diffuse: TextureId, set: &omsi_texture::pbr::PbrImages) {
+        let compress = self.options.pbr_texture_compression && self.supports_bc();
         // stored so that the sRGB textures give back the bytes as they are: a normal map's
         // 128 read as 0.22 through the sRGB curve bent every normal
         let lut: Vec<u8> = (0..256)
@@ -502,6 +504,11 @@ impl Renderer {
             })
             .collect();
         let mut up = |img: &omsi_texture::Image| {
+            if compress {
+                if let Some(data) = omsi_texture::gpu::prepare_pbr_image(img) {
+                    return self.add_texture_data(scene, &data);
+                }
+            }
             let data = omsi_texture::Image { width: img.width, height: img.height, rgba: img.rgba.iter().map(|b| lut[*b as usize]).collect(), has_alpha: false };
             self.add_texture(scene, &data, true)
         };
@@ -722,6 +729,31 @@ impl Renderer {
     /// The view of a texture of the scene (to draw into it with another pipeline).
     pub fn texture_view(&self, scene: &Scene, id: TextureId) -> Option<wgpu::TextureView> {
         scene.textures.get(id).map(|t| t.view.clone())
+    }
+
+    /// Clear a single-level render texture to a solid colour.
+    pub fn clear_texture(&self, scene: &Scene, id: TextureId, color: wgpu::Color) -> bool {
+        let Some(t) = scene.textures.get(id).filter(|t| {
+            t.texture.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT) && t.texture.mip_level_count() == 1
+        }) else {
+            return false;
+        };
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("clear texture") });
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("clear texture"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &t.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(color), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        self.queue.submit([encoder.finish()]);
+        true
     }
 
     pub fn upload_speed_mb_s(&self) -> f64 {

@@ -24,7 +24,7 @@ pub trait Platform: Send + Sync {
     /// Tell the page something (`vehicles-progress` ...).
     fn emit(&self, _event: &str, _payload: Value) {}
     /// A game was started from the page.
-    fn launched(&self) {}
+    fn launched(&self, _pid: u32) {}
     /// The game's renderer, for the bus preview and the city map: the launcher service's
     /// request and its answer (see `omsi-app`'s `launcher::service`).
     fn renderer(&self, req: Value, wait: Duration) -> Result<(Value, Vec<u8>), String>;
@@ -415,7 +415,7 @@ fn launch(p: &dyn Platform, duty: Value) -> Answer {
     let d: core::Duty = serde_json::from_value(duty).map_err(err)?;
     let launched = core::launch(&d).map_err(err)?;
     core::log_to_file(&format!("game {}: {}", launched.pid, launched.command));
-    p.launched();
+    p.launched(launched.pid);
     to_json(launched)
 }
 
@@ -523,8 +523,8 @@ fn notes_save(key: String, text: String) -> Answer {
 
 /// What the bus preview shows: the bus, its paint, and the map, weather, time and date that
 /// light it.
-fn preview_look(p: &dyn Platform, bus: String, paint: String, map: String, weather: String, time: i32, date: String) -> Answer {
-    p.renderer(json!({ "cmd": "look", "bus": bus, "paint": paint, "map": map, "weather": weather, "time": time, "date": date }), Duration::from_secs(10))?;
+fn preview_look(p: &dyn Platform, bus: String, paint: String, map: String, weather: String, time: i32, date: String, studio: bool) -> Answer {
+    p.renderer(json!({ "cmd": "look", "bus": bus, "paint": paint, "map": map, "weather": weather, "time": time, "date": date, "studio": studio }), Duration::from_secs(10))?;
     Ok(json!(true))
 }
 
@@ -532,6 +532,35 @@ fn preview_look(p: &dyn Platform, bus: String, paint: String, map: String, weath
 fn preview_warm(p: &dyn Platform) -> Answer {
     p.renderer(json!({ "cmd": "warm" }), Duration::from_secs(60))?;
     Ok(json!(true))
+}
+
+/// Send a livery-studio command to the showroom's crate-backed document.
+fn livery_command(p: &dyn Platform, command: &str, data: Value) -> Answer {
+    let (head, _) = p.renderer(json!({ "cmd": command, "data": data }), Duration::from_secs(30))?;
+    if head.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Err(head
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("The livery studio request failed.")
+            .to_string());
+    }
+    Ok(head.get("state").cloned().unwrap_or_else(|| json!(true)))
+}
+
+fn livery_action(p: &dyn Platform, action: String, data: Value) -> Answer {
+    livery_command(p, "livery_action", json!({ "action": action, "data": data }))
+}
+
+fn livery_save(p: &dyn Platform) -> Answer {
+    livery_command(p, "livery_save", json!({}))
+}
+
+fn livery_export(p: &dyn Platform) -> Answer {
+    livery_command(p, "livery_export", json!({}))
+}
+
+fn livery_export_poll(p: &dyn Platform) -> Answer {
+    livery_command(p, "livery_export_poll", json!({}))
 }
 
 /// The preview's next picture at `w` x `h`, after turning it by a drag (`dx`, `dy` pixels) and
@@ -730,8 +759,13 @@ pub fn call(cmd: &str, args: &Value, p: &dyn Platform) -> Answer {
         "favourites_save" => favourites_save(arg::<Vec<String>>(args, "list")?),
         "notes_get" => notes_get(),
         "notes_save" => notes_save(arg::<String>(args, "key")?, arg::<String>(args, "text")?),
-        "preview_look" => preview_look(p, arg::<String>(args, "bus")?, arg::<String>(args, "paint")?, arg::<String>(args, "map")?, arg::<String>(args, "weather")?, arg::<i32>(args, "time")?, arg::<String>(args, "date")?),
+        "preview_look" => preview_look(p, arg::<String>(args, "bus")?, arg::<String>(args, "paint")?, arg::<String>(args, "map")?, arg::<String>(args, "weather")?, arg::<i32>(args, "time")?, arg::<String>(args, "date")?, args.get("studio").and_then(Value::as_bool).unwrap_or(false)),
         "preview_warm" => preview_warm(p),
+        "livery_state" => livery_command(p, "livery_state", json!({})),
+        "livery_action" => livery_action(p, arg::<String>(args, "action")?, arg::<Value>(args, "data")?),
+        "livery_save" => livery_save(p),
+        "livery_export" => livery_export(p),
+        "livery_export_poll" => livery_export_poll(p),
         "route_map" => route_map(p, arg::<String>(args, "map")?, arg::<String>(args, "date")?, arg::<String>(args, "trip")?, arg(args, "surface")?),
         "keyboard_actions" => keyboard_actions(p, json!({ "lang": arg::<Option<String>>(args, "lang")?, "actions": arg::<Option<Vec<String>>>(args, "actions")?, "vehicles": arg::<Option<Vec<String>>>(args, "vehicles")?, "catalog": arg::<Option<bool>>(args, "catalog")?, "scan": arg::<Option<bool>>(args, "scan")?, "have": arg::<Option<String>>(args, "have")? })),
         "controllers_load" => controllers(p, "load", json!({}), 20),

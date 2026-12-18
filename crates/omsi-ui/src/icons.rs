@@ -16,7 +16,7 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 pub fn rasterize(name: &str, size: u32) -> Option<Vec<u8>> {
     let src = svg(name)?;
     let opt = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(src, &opt).ok()?;
+    let tree = resvg::usvg::Tree::from_str(src, &opt, &resvg::usvg::Resolvers::default()).ok()?;
     let mut pix = resvg::tiny_skia::Pixmap::new(size, size)?;
     let s = tree.size();
     let k = size as f32 / s.width().max(s.height());
@@ -28,7 +28,7 @@ pub fn rasterize(name: &str, size: u32) -> Option<Vec<u8>> {
 /// (not premultiplied) RGBA, as the interface's textures are.
 pub fn rasterize_rgba(src: &str, w: u32, h: u32) -> Option<Vec<u8>> {
     let opt = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(src, &opt).ok()?;
+    let tree = resvg::usvg::Tree::from_str(src, &opt, &resvg::usvg::Resolvers::default()).ok()?;
     let mut pix = resvg::tiny_skia::Pixmap::new(w, h)?;
     let s = tree.size();
     let k = (w as f32 / s.width()).min(h as f32 / s.height());

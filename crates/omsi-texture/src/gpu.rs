@@ -5,6 +5,7 @@
 use crate::bc::{self, Bc};
 use crate::disk_cache::{DiskCache, Key};
 use crate::{Image, TextureError};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -20,6 +21,8 @@ pub enum PixelFormat {
     /// DXT5: 16 bytes per block, interpolated alpha.
     Bc3,
     Bc7,
+    /// BC7 RGBA data, sampled without an sRGB transfer function.
+    Bc7Unorm,
 }
 
 impl PixelFormat {
@@ -33,14 +36,14 @@ impl PixelFormat {
         match self {
             PixelFormat::Rgba8 => w * h * 4,
             PixelFormat::Bc1 => w.div_ceil(4) * h.div_ceil(4) * 8,
-            PixelFormat::Bc2 | PixelFormat::Bc3 | PixelFormat::Bc7 => w.div_ceil(4) * h.div_ceil(4) * 16,
+            PixelFormat::Bc2 | PixelFormat::Bc3 | PixelFormat::Bc7 | PixelFormat::Bc7Unorm => w.div_ceil(4) * h.div_ceil(4) * 16,
         }
     }
 
     pub fn decode_level(self, data: &[u8], w: u32, h: u32, punch: bool) -> Vec<u8> {
         match self {
             PixelFormat::Rgba8 => data.to_vec(),
-            PixelFormat::Bc7 => crate::blocks::decode(crate::blocks::Block::Bc7, data, w.max(1) as usize, h.max(1) as usize)
+            PixelFormat::Bc7 | PixelFormat::Bc7Unorm => crate::blocks::decode(crate::blocks::Block::Bc7, data, w.max(1) as usize, h.max(1) as usize)
                 .map(|i| i.rgba)
                 .unwrap_or_else(|_| vec![255; w.max(1) as usize * h.max(1) as usize * 4]),
             f => bc::decode(data, w, h, f.bc(punch)),
@@ -71,7 +74,32 @@ pub struct TextureData {
     pub gpu_mips: bool,
 }
 
+/// A stable key for the exact pixels and upload parameters of a texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureContentKey(pub [u8; 32]);
+
 impl TextureData {
+    /// A stable identity for these exact pixels and upload parameters.
+    pub fn content_key(&self) -> TextureContentKey {
+        let mut hash = Sha256::new();
+        hash.update(self.width.to_le_bytes());
+        hash.update(self.height.to_le_bytes());
+        hash.update([match self.format {
+            PixelFormat::Rgba8 => 0,
+            PixelFormat::Bc1 => 1,
+            PixelFormat::Bc2 => 2,
+            PixelFormat::Bc3 => 3,
+            PixelFormat::Bc7 => 7,
+            PixelFormat::Bc7Unorm => 8,
+        }]);
+        hash.update([self.has_alpha as u8, self.gpu_mips as u8]);
+        for level in &self.levels {
+            hash.update((level.len() as u64).to_le_bytes());
+            hash.update(level);
+        }
+        TextureContentKey(hash.finalize().into())
+    }
+
     /// Size of all levels as uploaded (a single RGBA level counts its GPU-made chain too).
     pub fn gpu_bytes(&self) -> u64 {
         let mut total = 0u64;
@@ -176,7 +204,7 @@ fn encode_levels(mut rgba: Vec<u8>, mut w: u32, mut h: u32, format: PixelFormat,
     let full = mip_count(w, h);
     for _ in 1..full {
         let (next, nw, nh) = bc::downsample_alpha_weighted(&rgba, w, h);
-        let blocks = if format == PixelFormat::Bc7 { crate::bc7::encode(&next, nw, nh) } else { bc::encode(&next, nw, nh, format.bc(punch)).0 };
+        let blocks = if matches!(format, PixelFormat::Bc7 | PixelFormat::Bc7Unorm) { crate::bc7::encode(&next, nw, nh) } else { bc::encode(&next, nw, nh, format.bc(punch)).0 };
         out.push(blocks);
         rgba = next;
         w = nw;
@@ -219,10 +247,10 @@ pub(crate) fn at_block_size(img: Image, w: u32, h: u32) -> Option<Image> {
     (block_size(img.width, img.height) == Some((w, h))).then(|| resized(img, w, h))
 }
 
-fn bc7_texture(img: &Image) -> Option<(TextureData, (f64, f64))> {
+fn bc7_texture(img: &Image, format: PixelFormat) -> Option<(TextureData, (f64, f64))> {
     let (w, h) = (img.width, img.height);
     let blocks = crate::bc7::encode(&img.rgba, w, h);
-    let dec = PixelFormat::Bc7.decode_level(&blocks, w, h, false);
+    let dec = format.decode_level(&blocks, w, h, false);
     if bc::worst_patch_shift(&img.rgba, &dec, w, h) > MAX_SWATCH_SHIFT * MAX_SWATCH_SHIFT {
         return None;
     }
@@ -237,8 +265,19 @@ fn bc7_texture(img: &Image) -> Option<(TextureData, (f64, f64))> {
         return None;
     }
     let mut levels = vec![blocks];
-    encode_levels(img.rgba.clone(), w, h, PixelFormat::Bc7, false, &mut levels);
-    Some((TextureData { width: w, height: h, format: PixelFormat::Bc7, levels, has_alpha: img.has_alpha, gpu_mips: false }, quality))
+    encode_levels(img.rgba.clone(), w, h, format, false, &mut levels);
+    Some((TextureData { width: w, height: h, format, levels, has_alpha: img.has_alpha, gpu_mips: false }, quality))
+}
+
+/// Compress a PBR data map without applying an sRGB transfer function.
+/// Returns None when the existing image-quality checks reject BC7.
+pub fn prepare_pbr_image(img: &Image) -> Option<TextureData> {
+    if img.width as u64 * (img.height as u64) < MIN_COMPRESS_TEXELS {
+        return None;
+    }
+    let (w, h) = block_size(img.width, img.height)?;
+    let img = resized(img.clone(), w, h);
+    bc7_texture(&img, PixelFormat::Bc7Unorm).map(|(data, _)| data)
 }
 
 pub fn prepare_image_with(img: Image, o: GpuOptions) -> (TextureData, Prepared) {
@@ -269,7 +308,7 @@ pub fn prepare_image_with(img: Image, o: GpuOptions) -> (TextureData, Prepared) 
         }
     }
     if shifts || (repaired && info.psnr.0 < MIN_PSNR_COLOUR) {
-        if let Some((t, psnr)) = bc7_texture(&img) {
+        if let Some((t, psnr)) = bc7_texture(&img, PixelFormat::Bc7) {
             info.psnr = psnr;
             info.encoded = true;
             return (t, info);
@@ -684,5 +723,42 @@ mod tests {
         assert_eq!(TextureData { gpu_mips: false, ..t }.gpu_bytes(), 64);
         assert_eq!(mip_count(256, 128), 9);
         assert_eq!(PixelFormat::Bc3.level_bytes(1, 1), 16);
+    }
+
+    #[test]
+    fn content_keys_include_upload_parameters_and_pixels() {
+        let data = TextureData {
+            width: 1,
+            height: 1,
+            format: PixelFormat::Rgba8,
+            levels: vec![vec![1, 2, 3, 255]],
+            has_alpha: false,
+            gpu_mips: true,
+        };
+        assert_eq!(data.content_key(), data.clone().content_key());
+        assert_ne!(data.content_key(), TextureData { gpu_mips: false, ..data.clone() }.content_key());
+        assert_ne!(data.content_key(), TextureData { has_alpha: true, ..data.clone() }.content_key());
+        assert_ne!(data.content_key(), TextureData { levels: vec![vec![1, 2, 4, 255]], ..data }.content_key());
+    }
+
+    #[test]
+    fn pbr_maps_use_linear_bc7_only_when_quality_checks_pass() {
+        let (w, h) = (128u32, 128u32);
+        let rgba = (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 128, 255]).collect();
+        let smooth = Image { width: w, height: h, rgba, has_alpha: false };
+        let compressed = prepare_pbr_image(&smooth).expect("smooth map should pass BC7 quality checks");
+        assert_eq!(compressed.format, PixelFormat::Bc7Unorm);
+        assert_eq!(compressed.levels.len() as u32, mip_count(w, h));
+        assert!(compressed.gpu_bytes() < TextureData::from_image(smooth.clone()).gpu_bytes());
+
+        let mut state = 7u32;
+        let rgba = (0..w * h * 4)
+            .map(|i| {
+                state = state.wrapping_mul(1103515245).wrapping_add(12345);
+                if i % 4 == 3 { 255 } else { (state >> 16) as u8 }
+            })
+            .collect();
+        let noisy = Image { width: w, height: h, rgba, has_alpha: false };
+        assert!(prepare_pbr_image(&noisy).is_none());
     }
 }

@@ -3,6 +3,35 @@ use super::*;
 
 mod lods;
 
+fn acquire_vehicle_texture_content_in(
+    contents: &mut HashMap<omsi_texture::gpu::TextureContentKey, (TextureId, usize)>,
+    key: omsi_texture::gpu::TextureContentKey,
+) -> Option<TextureId> {
+    let entry = contents.get_mut(&key)?;
+    entry.1 += 1;
+    Some(entry.0)
+}
+
+fn release_vehicle_texture_content_in(
+    keys: &mut HashMap<PathBuf, omsi_texture::gpu::TextureContentKey>,
+    contents: &mut HashMap<omsi_texture::gpu::TextureContentKey, (TextureId, usize)>,
+    path: &Path,
+) -> bool {
+    let Some(key) = keys.remove(path) else {
+        return true;
+    };
+    let Some(entry) = contents.get_mut(&key) else {
+        return true;
+    };
+    entry.1 = entry.1.saturating_sub(1);
+    if entry.1 == 0 {
+        contents.remove(&key);
+        true
+    } else {
+        false
+    }
+}
+
 fn vehicle_model_needs_order(slots: impl IntoIterator<Item = (AlphaMode, bool)>) -> bool {
     let mut blended_first = false;
     let mut ordered = false;
@@ -65,6 +94,7 @@ impl World {
             root: self.root.clone(),
             textures: self.textures.clone(),
             on_gpu: self.vehicle_textures.clone(),
+            contents: self.vehicle_texture_contents.clone(),
             meshes_on_gpu: self.vehicle_meshes.clone(),
             ready: self.vehicle_ready.clone(),
             gpu: (renderer.device.clone(), renderer.queue.clone()),
@@ -105,6 +135,7 @@ impl World {
         let mut r = self.vehicle_ready.lock();
         r.meshes.clear();
         r.textures.clear();
+        r.texture_keys.clear();
     }
 
     /// Whether the set of `vt` in `scheme` is on the GPU.
@@ -130,7 +161,9 @@ impl World {
                 if let Some(p) = omsi_texture::find_texture(&name, &refs) {
                     if self.vehicle_textures.lock().contains_key(&p) {
                         self.textures.release(&p);
-                        self.vehicle_ready.lock().textures.remove(&p);
+                        let mut ready = self.vehicle_ready.lock();
+                        ready.textures.remove(&p);
+                        ready.texture_keys.remove(&p);
                     }
                 }
             }
@@ -257,7 +290,9 @@ impl World {
                         let Some(e) = shared.get_mut(p) else { continue };
                         e.1 = e.1.saturating_sub(1);
                         if e.1 == 0 {
-                            own_textures.push(e.0);
+                            if self.release_vehicle_texture_content(p) {
+                                own_textures.push(e.0);
+                            }
                             shared.remove(p);
                         }
                     }
@@ -277,7 +312,9 @@ impl World {
                         };
                         e.1 = e.1.saturating_sub(1);
                         if e.1 == 0 {
-                            own_textures.push(e.0);
+                            if self.release_vehicle_texture_content(&p) {
+                                own_textures.push(e.0);
+                            }
                             shared.remove(&p);
                         }
                     }
@@ -344,13 +381,7 @@ impl World {
                 gpu.free_material(renderer, scene, m);
             }
             for p in s.textures {
-                let Some(e) = tex_ids.get_mut(&p) else {
-                    continue;
-                };
-                e.1 = e.1.saturating_sub(1);
-                if e.1 == 0 {
-                    let id = e.0;
-                    tex_ids.remove(&p);
+                if let Some(id) = self.release_vehicle_texture_reference(&mut tex_ids, &p) {
                     renderer.free_texture(scene, id);
                     gpu.free_textures.push(id);
                     textures += 1;
@@ -380,8 +411,48 @@ impl World {
         gone.len()
     }
 
+    fn acquire_vehicle_texture_content(
+        &self,
+        key: omsi_texture::gpu::TextureContentKey,
+    ) -> Option<TextureId> {
+        acquire_vehicle_texture_content_in(&mut self.vehicle_texture_contents.lock(), key)
+    }
+
+    fn remember_vehicle_texture_content(
+        &self,
+        path: &Path,
+        key: Option<omsi_texture::gpu::TextureContentKey>,
+        id: TextureId,
+    ) {
+        if let Some(key) = key {
+            self.vehicle_texture_keys.lock().insert(path.to_path_buf(), key);
+            self.vehicle_texture_contents.lock().insert(key, (id, 1));
+        }
+    }
+
+    fn release_vehicle_texture_content(&self, path: &Path) -> bool {
+        let mut keys = self.vehicle_texture_keys.lock();
+        let mut contents = self.vehicle_texture_contents.lock();
+        release_vehicle_texture_content_in(&mut keys, &mut contents, path)
+    }
+
+    fn release_vehicle_texture_reference(
+        &self,
+        tex_ids: &mut HashMap<PathBuf, (TextureId, usize)>,
+        path: &Path,
+    ) -> Option<TextureId> {
+        let entry = tex_ids.get_mut(path)?;
+        entry.1 = entry.1.saturating_sub(1);
+        if entry.1 != 0 {
+            return None;
+        }
+        let (_, (id, _)) = tex_ids.remove_entry(path)?;
+        self.release_vehicle_texture_content(path).then_some(id)
+    }
+
     /// A shared vehicle texture: found by OMSI's rules, uploaded on first use; `held` (the
-    /// set being built) becomes one of its holders.
+    /// set being built) becomes one of its holders. Equal content at different paths shares
+    /// its GPU allocation when neither path has PBR or seasonal metadata.
     pub(super) fn vehicle_texture(
         &self,
         renderer: &Renderer,
@@ -392,19 +463,37 @@ impl World {
         dirs: &[&Path],
     ) -> Option<TextureId> {
         let path = omsi_texture::find_texture(name, dirs)?;
+        let shareable = super::vehicle_materials::shareable_vehicle_texture(&path);
         if let Some(e) = tex_ids.get_mut(&path) {
             // (a copy read ahead for another set is not needed)
             self.textures.release(&path);
-            self.vehicle_ready.lock().textures.remove(&path);
+            let mut ready = self.vehicle_ready.lock();
+            ready.textures.remove(&path);
+            ready.texture_keys.remove(&path);
             if !held.contains(&path) {
                 e.1 += 1;
                 held.push(path);
             }
             return Some(e.0);
         }
+        let (prepared, prepared_key) = {
+            let mut ready = self.vehicle_ready.lock();
+            (ready.textures.remove(&path), ready.texture_keys.remove(&path))
+        };
+        if shareable {
+            if let Some(key) = prepared_key {
+                if let Some(id) = self.acquire_vehicle_texture_content(key) {
+                    self.textures.release(&path);
+                    tex_ids.insert(path.clone(), (id, 1));
+                    self.vehicle_texture_keys.lock().insert(path.clone(), key);
+                    held.push(path);
+                    return Some(id);
+                }
+            }
+        }
         // made on a worker ahead of the set
-        let prepared = self.vehicle_ready.lock().textures.remove(&path);
         if let Some((t, format)) = prepared {
+            let content_key = if shareable { prepared_key } else { None };
             let id = {
                 let mut gpu = self.gpu.lock();
                 let id = renderer.add_prepared_texture(scene, t);
@@ -418,6 +507,7 @@ impl World {
                     scene.texture_bytes_of(id) as f64 / 1e6
                 );
             }
+            self.remember_vehicle_texture_content(&path, content_key, id);
             attach_pbr(renderer, scene, &path, id);
             tex_ids.insert(path.clone(), (id, 1));
             held.push(path);
@@ -440,6 +530,17 @@ impl World {
         } else {
             img
         };
+        let content_key = (!worth && shareable).then(|| img.content_key());
+        if let Some(key) = content_key {
+            if let Some(id) = self.acquire_vehicle_texture_content(key) {
+                self.textures.release(&path);
+                attach_pbr(renderer, scene, &path, id);
+                tex_ids.insert(path.clone(), (id, 1));
+                self.vehicle_texture_keys.lock().insert(path.clone(), key);
+                held.push(path);
+                return Some(id);
+            }
+        }
         let id = {
             let mut gpu = self.gpu.lock();
             let id = gpu.add_data(renderer, scene, &img);
@@ -461,6 +562,7 @@ impl World {
         }
         // on the GPU now: the decoded copy can go
         self.textures.release(&path);
+        self.remember_vehicle_texture_content(&path, content_key, id);
         attach_pbr(renderer, scene, &path, id);
         tex_ids.insert(path.clone(), (id, 1));
         held.push(path);
@@ -617,9 +719,6 @@ impl World {
         lod: bool,
     ) -> VehicleRender {
         let mut gpu = self.gpu.lock();
-        let blank = |gpu: &mut GpuCache, scene: &mut Scene, w: i32, h: i32| {
-            Some(gpu.add_blank(renderer, scene, w.max(1) as u32, h.max(1) as u32))
-        };
         let blank_text = |gpu: &mut GpuCache, scene: &mut Scene, w: i32, h: i32| {
             Some(gpu.add_blank_mips(renderer, scene, w.max(1) as u32, h.max(1) as u32))
         };
@@ -639,7 +738,8 @@ impl World {
                 .model
                 .script_textures
                 .iter()
-                .map(|(w, h)| blank(&mut gpu, scene, *w, *h))
+                .enumerate()
+                .map(|(i, _)| Some(gpu.add_script_slot(renderer, scene, &vt.model, i)))
                 .collect(),
         };
         let mut instances = Vec::new();
@@ -1555,5 +1655,20 @@ mod tests {
             (AlphaMode::Opaque, false),
             (AlphaMode::Blend, true),
         ]));
+    }
+
+    #[test]
+    fn equal_content_is_freed_only_after_its_last_path() {
+        let key = omsi_texture::gpu::TextureContentKey([7; 32]);
+        let (first, second) = (PathBuf::from("first.png"), PathBuf::from("second.png"));
+        let mut keys = HashMap::from([(first.clone(), key)]);
+        let mut contents = HashMap::from([(key, (12, 1))]);
+
+        assert_eq!(acquire_vehicle_texture_content_in(&mut contents, key), Some(12));
+        keys.insert(second.clone(), key);
+        assert_eq!(contents[&key].1, 2);
+        assert!(!release_vehicle_texture_content_in(&mut keys, &mut contents, &first));
+        assert!(release_vehicle_texture_content_in(&mut keys, &mut contents, &second));
+        assert!(contents.is_empty());
     }
 }

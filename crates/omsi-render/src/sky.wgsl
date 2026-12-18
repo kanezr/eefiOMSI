@@ -156,6 +156,9 @@ struct VanillaSkyUniform {
 @group(1) @binding(10) var<uniform> vsky: VanillaSkyUniform;
 @group(1) @binding(11) var t_sun: texture_2d<f32>;
 
+const VANILLA_CLOUD_HEIGHT_SCALE: f32 = 4.0;
+const VANILLA_CLOUD_RADIUS_HEIGHT_RATIO: f32 = 60.0;
+
 fn vanilla_sun(d: vec3<f32>) -> vec3<f32> {
     let s = normalize(camera.sun_dir.xyz);
     let c = dot(d, s);
@@ -209,12 +212,11 @@ fn vanilla_haze(v: f32) -> f32 {
 }
 
 // The classic cloud layer towards d: rgb (in the sky's own terms, `fog` its fog colour) and
-// how much it covers. Omsi.exe (0x754e44) draws helper\clouds.o3d, a flat cone over the
-// camera - its apex H over the map's zero, its rim on the zero 9.363 H away - with the cloud
-// type's texture laid on the ground plan, one tile every `size` metres, moved by the wind;
-// its colour is the texture times the fog colour, its alpha the texture's (an `ovc` deck is
-// opaque), and the fixed-function fog takes it into the fog colour by its depth in the
-// view over the visibility.
+// how much it covers. OMSI draws the cloud texture over a cone; this keeps that shaped
+// volume and its ground-plan texture mapping, but raises the apex and flattens the cone so
+// the clouds remain higher in the sky. Its colour is the texture times the fog colour, its
+// alpha the texture's (an `ovc` deck is opaque), and the fixed-function fog takes it into the
+// fog colour by its depth in the view over the visibility.
 fn vanilla_clouds(d: vec3<f32>, fog: vec3<f32>, tex: vec4<f32>, r: f32, encoded: bool) -> vec4<f32> {
     let hl = max(length(d.xy), 1e-4);
     // (the hit point lies along d, r / hl from the camera; its depth along the view's axis)
@@ -227,20 +229,16 @@ fn vanilla_clouds(d: vec3<f32>, fog: vec3<f32>, tex: vec4<f32>, r: f32, encoded:
     return vec4<f32>(rgb, select(tex.a, 1.0, vsky.haze.z > 0.5));
 }
 
-// How far (over the ground plan) the ray d meets the cloud cone, and whether it does.
+// How far (over the ground plan) the ray d meets the raised cloud cone, and whether it does.
 fn vanilla_cloud_reach(d: vec3<f32>) -> vec2<f32> {
-    let h = vsky.cloud.x;
+    let h = vsky.cloud.x * VANILLA_CLOUD_HEIGHT_SCALE;
     let h0 = camera.cam_pos.z + vsky.haze.w;
     let hl = max(length(d.xy), 1e-4);
-    let rim = 9.363 * h;
-    let den = d.z / hl + 1.0 / 9.363;
+    let rim = VANILLA_CLOUD_RADIUS_HEIGHT_RATIO * h;
+    let den = d.z / hl + 1.0 / VANILLA_CLOUD_RADIUS_HEIGHT_RATIO;
     if (vsky.cloud.y <= 0.0 || h <= h0 || h <= 0.0) {
         return vec2<f32>(rim, 0.0);
     }
-    // Below the rim the cone's skirt (helper\clouds.o3d goes on down and in under the
-    // horizon) lies so far away that the fog takes it whole: nothing of the clouds shows
-    // there. Every ray below the rim drawn at the rim instead smeared the texture's one row
-    // into upright streaks above the horizon, wherever the ground did not reach that far.
     if (den <= 0.0) {
         return vec2<f32>(rim, 0.0);
     }

@@ -4,6 +4,82 @@ Releases are started by hand from `main` as the beta `MAJOR.MINOR.PATCH`, and te
 promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the downloads are on the
 [Releases](https://github.com/kanezr/eefiOMSI/releases) page.'
 
+## eefiOMSI v0.4.0
+
+## Livery Studio
+- **Create and edit bus liveries in a live 3D showroom** from the launcher. Painting and
+  decal movement update on the bus as you work, with a layer stack for fills, stripes,
+  text, images, shapes, brush strokes and pen paths.
+- **Save editable projects and reopen exported liveries** to continue changing them.
+  Export bakes the design at the bus's original texture resolution into the repaint format
+  the game already loads, so the finished livery is available in-game.
+- **Bus guides and optional snapping** help align decals to the centre, window and level
+  lines, and the bus's bounds; the snap distance is adjustable.
+- **Showroom lighting presets** make it easier to check paint under studio, daylight and
+  night/street lighting.
+
+## New
+- **Vehicle headlight spotlights and separate light and shadow distances**: optional directional
+  beams for all lit vehicles (including the player's bus), with independent visibility ranges
+  for lights and the far sun-shadow cascade. Automatic defaults preserve the existing ranges.
+  Enabling beams for all traffic can cost performance.
+- **Close the desktop launcher while playing**: a General setting fully exits the launcher
+  after starting a game and reopens it after all running game sessions end. A small background
+  watcher waits for the game to close.
+- **Optional PBR texture compression reduces VRAM use**: PBR normal and ORM maps can be
+  compressed to BC7 when supported and when the result passes quality checks. It is off by
+  default; one tested map (Lemmental Neuenbreid v4) used about 200 MB less VRAM with the option enabled.
+- **Model-declared in-cockpit GPS screens**: `[navigatortexture]` lets bus models show the
+  navigator's route map on a powered cockpit display, independently of the HUD navigator.
+  See [docs/NAVIGATORTEXTURE.md](docs/NAVIGATORTEXTURE.md) (has not been tested, if it works).
+
+## Improved physics (still experimental)
+- **Tyre forces respond progressively to slip**: longitudinal slip ratio and lateral slip
+  angle determine grip, with combined forces limited by the tyre friction circle. Wheel
+  rotation responds to contact forces and still supports lockup under heavy braking.
+- **Throttle input is smoothed before vehicle scripts run**; engine torque curves, gearbox
+  behavior, and per-wheel brake forces continue to come from the vehicle's scripts.
+- **Per-axle suspension data is respected**: experimental spring and damper rates use the
+  `.bus` values and script spring factors without an artificial minimum-damping override.
+- **Curb impacts are smoother**: tyre contacts roll over the rounded
+  ground envelope, and per-step contact-height changes account for wheel speed and slope to
+  avoid sudden suspension kicks.
+- **Experimental physics fallbacks are grouped in one configuration** for vehicle values
+  or tyre response not supplied by the vehicle definition.
+
+**What is the goal of Improved physics?**
+- More realistic, predictable handling—not simply more bounce—using bus suspension data
+  and script-driven power and brakes. It remains an approximation.
+
+## Performance
+- **Reduced spotlight shader work** by skipping vehicle-occlusion checks for pixels outside
+  a spotlight's cone.
+- **Updated VRAM accounting to avoid counting shared allocations twice**: Added exact-content 
+  sharing for eligible vehicle textures, preserving path reference counts and avoiding paths 
+  with PBR or seasonal metadata; used about 200 MB less VRAM on Lemmental Neuenbreid v4.
+
+## Fixes
+- **AI vehicle lights stay aligned with their bodies**: traffic rendering and light collection
+  now use the same delayed interpolation, preventing moving light sources from appearing
+  ahead of the vehicle or flickering.
+- **Night lights no longer pop at their distance limits**: roadside/map lights, traffic
+  signals, scripted scenery glows, vehicle lamps and emissive effects fade smoothly toward
+  their culling ranges. Unseen AI vehicle lights now remain eligible through the supplemental
+  headlight-beam range (up to 200 m in darkness), instead of being cut off at 120 m before
+  their fade could take effect.
+- **Vanilla and Vanilla+ clouds sit higher**: the cloud cone is raised and flattened without
+  turning it into a hard-edged layer; weather data is unchanged.
+- **Water reflections are less twitchy**: gentler, longer water waves and a slightly rougher
+  water surface soften reflection changes; puddle reflections are filtered more broadly.
+- **Forward headlights no longer spill into the dashboard as readily**: their spotlight
+  origins are moved beyond the cab's conservative self-occlusion boundary.
+- **Snow leaves cobblestone and paving textures more visible**: cobblestone gets a much
+  lighter overlay, detected from its texture name even when its `.cfg` uses another surface
+  ID; both renderer paths apply the material-specific reduction.
+- **Random AI traffic prefers an available roundabout exit** after travelling about 90 m on
+  the ring, helping prevent it from circling indefinitely.
+- **Rust tests been fixed and updated packages for security purposes.**
+
 ## eefiOMSI v0.3.0
 ## New
 - **Improved physics (experimental), used to be bouncier physics**: the optional wheel-mass

@@ -32,6 +32,17 @@ fn gpu_texture_compression_and_the_launchers_defaults() {
     assert_eq!((&game.mirror_refresh, game.gpu_texture_compression, &game.cloud_quality), (&d.mirror_refresh, d.gpu_texture_compression, &d.cloud_quality));
 }
 
+#[test]
+fn pbr_texture_compression_is_opt_in_and_round_trips() {
+    assert!(!Settings::default().pbr_texture_compression);
+    for enabled in [false, true] {
+        let settings = Settings { pbr_texture_compression: enabled, ..Default::default() };
+        assert_eq!(Settings::from_text(&settings.to_text()).pbr_texture_compression, enabled);
+        assert_eq!(settings.render_options().pbr_texture_compression, enabled);
+        assert_eq!(Settings::from_text(&format!("pbr_texture_compression={}\n", enabled as u8)).pbr_texture_compression, enabled);
+    }
+}
+
 /// The gamepad's settings are kept and held in their ranges (a type it does not know
 /// is `auto`).
 #[test]
@@ -322,13 +333,6 @@ fn discord_settings_round_trip_and_default_enabled() {
 }
 
 #[test]
-fn voice_chat_round_trips_and_is_on_by_default() {
-    assert!(Settings::default().voice_chat);
-    let s = Settings { voice_chat: false, ..Default::default() };
-    assert_eq!(Settings::from_text(&s.to_text()), s);
-}
-
-#[test]
 fn post_aa_is_read_and_written() {
     assert_eq!(Settings::from_text("enhanced=1\n").post_aa, "fxaa");
     let off = Settings::from_text("enhanced=1\npost_aa=off\n");
@@ -384,4 +388,47 @@ fn vehicle_smoke_setting_round_trips_through_game_and_launcher() {
     }
     assert_eq!(Settings::from_text("vehicle_smoke=unknown\n").vehicle_smoke, "all");
     assert_eq!(Settings::from_text("vehicle_smoke=PLAYER_ONLY\n").vehicle_smoke, "player");
+}
+
+#[test]
+fn lighting_ranges_and_vehicle_spotlights_round_trip_through_game_and_launcher() {
+    let defaults = Settings::default();
+    assert_eq!(
+        (defaults.light_distance, defaults.shadow_distance, defaults.vehicle_spotlights),
+        (0.0, 0.0, false)
+    );
+    for (light_distance, shadow_distance, spotlights) in [(0, 0, false), (1200, 900, true)] {
+        let text = format!(
+            "light_distance={light_distance}\nshadow_distance={shadow_distance}\nvehicle_spotlights={}\n",
+            spotlights as u8
+        );
+        let settings = Settings::from_text(&text);
+        assert_eq!(
+            (settings.light_distance, settings.shadow_distance, settings.vehicle_spotlights),
+            (light_distance as f32, shadow_distance as f32, spotlights)
+        );
+        let saved = settings.to_text();
+        let restored = Settings::from_text(&saved);
+        assert_eq!(
+            (restored.light_distance, restored.shadow_distance, restored.vehicle_spotlights),
+            (settings.light_distance, settings.shadow_distance, settings.vehicle_spotlights)
+        );
+
+        let mut launcher = omsi_launcher_lib::settings_from_text(None);
+        launcher["light_distance"] = serde_json::json!(light_distance.to_string());
+        launcher["shadow_distance"] = serde_json::json!(shadow_distance.to_string());
+        launcher["vehicle_spotlights"] = serde_json::json!(spotlights);
+        let saved = omsi_launcher_lib::settings_to_text(&launcher, Some("light_distance=600\n"));
+        assert_eq!(saved.lines().filter(|line| line.starts_with("light_distance=")).count(), 1);
+        let from_launcher = Settings::from_text(&saved);
+        assert_eq!(
+            (from_launcher.light_distance, from_launcher.shadow_distance, from_launcher.vehicle_spotlights),
+            (settings.light_distance, settings.shadow_distance, settings.vehicle_spotlights)
+        );
+    }
+    assert_eq!(Settings::from_text("light_distance=NaN\nshadow_distance=2000\n").light_distance, 0.0);
+    assert_eq!(Settings::from_text("shadow_distance=2000\n").shadow_distance, 1500.0);
+    assert!(omsi_launcher_lib::GRAPHICS_PROFILE_KEYS.contains(&"light_distance"));
+    assert!(omsi_launcher_lib::GRAPHICS_PROFILE_KEYS.contains(&"shadow_distance"));
+    assert!(omsi_launcher_lib::GRAPHICS_PROFILE_KEYS.contains(&"vehicle_spotlights"));
 }

@@ -21,6 +21,13 @@ use std::time::Instant;
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
+fn studio_base_paint(requested_paint: String, project: Option<&omsi_livery::model::Project>) -> String {
+    match project {
+        Some(project) => project.start_paint.clone().unwrap_or_default(),
+        None => requested_paint,
+    }
+}
+
 /// Where an answer goes: the request's `id`, what it says, the bytes after it.
 pub(super) type Reply = Arc<dyn Fn(&Value, Value, &[u8]) + Send + Sync>;
 
@@ -117,6 +124,7 @@ impl InProcess {
 fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
     let send = |id: &Value, head: Value, body: &[u8]| reply(id, head, body);
     let mut renderer: Option<Renderer> = None;
+    let mut readback: Option<PreviewReadback> = None;
     let mut quality = Quality::now();
     let mut showroom = Showroom::new();
     let pads = super::pads::Pads::start(super::pads::paths());
@@ -129,10 +137,33 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
             "look" => {
                 if showroom.follow(&mut quality, true) {
                     renderer = None;
+                    readback = None;
                 }
                 let _ = omsi_launcher_lib::content_dir();
                 let root = omsi_launcher_lib::root_dir().unwrap_or_default();
-                showroom.want(Look { root, map: s("map"), bus: s("bus"), paint: s("paint"), weather: s("weather"), time: f("time", 540.0) as i32, date: s("date") });
+                let bus = s("bus");
+                let requested_paint = s("paint");
+                let studio = req.get("studio").and_then(Value::as_bool).unwrap_or(false);
+                let project = if studio {
+                    omsi_livery::projects().into_iter().find(|project| {
+                        project.bus.eq_ignore_ascii_case(&bus)
+                            && project.placed.as_ref().is_some_and(|placed| placed.name.eq_ignore_ascii_case(&requested_paint))
+                    })
+                } else {
+                    None
+                };
+                let paint = studio_base_paint(requested_paint, project.as_ref());
+                showroom.want(Look {
+                    root,
+                    map: s("map"),
+                    bus,
+                    paint,
+                    weather: s("weather"),
+                    time: f("time", 540.0) as i32,
+                    date: s("date"),
+                    studio,
+                    studio_project: project.map(|project| project.id),
+                });
                 send(&id, json!({ "ok": true }), &[]);
             }
             "orbit" => {
@@ -146,6 +177,44 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
             "turn" => {
                 showroom.auto_turn = req.get("on").and_then(Value::as_bool).unwrap_or(false);
                 send(&id, json!({ "ok": true }), &[]);
+            }
+            "livery_state" => {
+                let result = showroom.livery_state();
+                match result {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_action" => {
+                let payload = req.get("data").unwrap_or(&req);
+                let action = payload.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+                let data = payload.get("data").cloned().unwrap_or_else(|| json!({}));
+                let result = match renderer.as_ref() {
+                    Some(renderer) => showroom.livery_action(renderer, &action, &data),
+                    None => Err("The bus preview is not ready yet.".to_string()),
+                };
+                match result {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_save" => {
+                match showroom.livery_save() {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_export" => {
+                match showroom.livery_export() {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
+            }
+            "livery_export_poll" => {
+                match showroom.livery_export_poll() {
+                    Ok(state) => send(&id, json!({ "ok": true, "state": state }), &[]),
+                    Err(error) => send(&id, json!({ "ok": false, "error": error }), &[]),
+                }
             }
             // (the launcher starts: the renderer's pipelines are built now, not on the first picture)
             "warm" => {
@@ -168,6 +237,7 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 }
                 if showroom.follow(&mut quality, false) {
                     renderer = None;
+                    readback = None;
                 }
                 if renderer.is_none() {
                     match open_renderer(quality.options) {
@@ -185,14 +255,25 @@ fn serve(rx: std::sync::mpsc::Receiver<Value>, reply: Reply) {
                 let before = showroom.drawn;
                 let (w, h) = (f("w", 960.0) as u32, f("h", 540.0) as u32);
                 let _ = showroom.preview(r, w, h);
-                let head = json!({ "ok": true, "busy": showroom.busy, "failed": showroom.failed(), "error": showroom.error, "moving": showroom.moving(), "picture": showroom.has_picture(), "view": showroom.view.name(), "views": showroom.views() });
+                let livery_targets = showroom.livery_targets();
+                let aspect = w.max(1) as f32 / h.max(1) as f32;
+                let guides = showroom.livery_guides(aspect);
+                let head = json!({ "ok": true, "busy": showroom.busy, "failed": showroom.failed(), "error": showroom.error, "moving": showroom.moving(), "painting": showroom.livery_painting(), "picture": showroom.has_picture(), "view": showroom.view.name(), "views": showroom.views(), "liveryTargets": livery_targets, "guides": guides, "lightingPreset": showroom.lighting_preset_name() });
                 let new = showroom.drawn != before || req.get("force").and_then(Value::as_bool).unwrap_or(false);
                 match (new, showroom.picture()) {
                     (true, Some(tex)) => {
                         // (lighter while it turns: the still picture after it is the sharp one)
                         let quality = f("quality", 90.0).clamp(40.0, 95.0) as u8;
-                        let jpeg = read_jpeg(r, tex, quality).unwrap_or_default();
-                        send(&id, head, &jpeg);
+                        match read_jpeg(r, tex, quality, &mut readback) {
+                            Ok(jpeg) => send(&id, head, &jpeg),
+                            Err(error) => {
+                                log::error!("launcher preview readback failed: {error:#}");
+                                let mut failed = head;
+                                failed["ok"] = json!(false);
+                                failed["error"] = json!(format!("Could not encode the bus preview: {error:#}"));
+                                send(&id, failed, &[]);
+                            }
+                        }
                     }
                     _ => send(&id, head, &[]),
                 }
@@ -303,37 +384,85 @@ fn open_renderer(options: omsi_render::RenderOptions) -> anyhow::Result<Renderer
     Ok(r)
 }
 
-/// The picture read back from the graphics card, as a JPEG.
-fn read_jpeg(r: &Renderer, tex: &wgpu::Texture, quality: u8) -> anyhow::Result<Vec<u8>> {
+struct PreviewReadback {
+    width: u32,
+    height: u32,
+    row: u32,
+    buffer: wgpu::Buffer,
+}
+
+/// Read the picture back into a reusable staging buffer and encode it as a JPEG.
+fn read_jpeg(r: &Renderer, tex: &wgpu::Texture, quality: u8, readback: &mut Option<PreviewReadback>) -> anyhow::Result<Vec<u8>> {
     let (w, h) = (tex.width(), tex.height());
     let row = (w * 4).div_ceil(256) * 256;
-    let buf = r.device.create_buffer(&wgpu::BufferDescriptor { label: Some("preview readback"), size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+    if readback.as_ref().map(|b| (b.width, b.height)) != Some((w, h)) {
+        *readback = Some(PreviewReadback {
+            width: w,
+            height: h,
+            row,
+            buffer: r.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("preview readback"),
+                size: (row * h) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+        });
+    }
+    let staging = readback.as_mut().expect("preview readback buffer was initialized");
     let mut enc = r.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("preview readback") });
     enc.copy_texture_to_buffer(
         tex.as_image_copy(),
-        wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
+        wgpu::TexelCopyBufferInfo { buffer: &staging.buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(staging.row), rows_per_image: Some(h) } },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
-    r.queue.submit([enc.finish()]);
-    let slice = buf.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    omsi_render::wait_gpu(&r.device, None).ok();
+    let submission = r.queue.submit([enc.finish()]);
+    let slice = staging.buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| { let _ = tx.send(result); });
+    omsi_render::wait_gpu(&r.device, Some(submission)).map_err(|error| anyhow::anyhow!("preview GPU readback wait failed: {error:?}"))?;
+    rx.recv().map_err(|_| anyhow::anyhow!("preview GPU readback callback was dropped"))?
+        .map_err(|error| anyhow::anyhow!("preview GPU readback mapping failed: {error:?}"))?;
     let data = slice.get_mapped_range();
     let bgra = matches!(tex.format(), wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
-    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    for y in 0..h as usize {
-        let line = &data[y * row as usize..y * row as usize + w as usize * 4];
-        for p in line.chunks_exact(4) {
-            if bgra {
-                rgb.extend_from_slice(&[p[2], p[1], p[0]]);
-            } else {
-                rgb.extend_from_slice(&p[..3]);
-            }
-        }
+    let mut rgb = vec![0; (w * h * 3) as usize];
+    let source_rows: Vec<_> = (0..h as usize)
+        .map(|y| &data[y * staging.row as usize..y * staging.row as usize + w as usize * 4])
+        .collect();
+    {
+        use rayon::prelude::*;
+        rgb.par_chunks_mut(w as usize * 3)
+            .zip(source_rows.par_iter())
+            .for_each(|(output, source)| {
+                for (pixel, output) in source.chunks_exact(4).zip(output.chunks_exact_mut(3)) {
+                    if bgra {
+                        output.copy_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+                    } else {
+                        output.copy_from_slice(&pixel[..3]);
+                    }
+                }
+            });
     }
+    drop(source_rows);
     drop(data);
-    buf.unmap();
+    staging.buffer.unmap();
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality).encode(&rgb, w, h, image::ExtendedColorType::Rgb8)?;
     Ok(jpeg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_a_standard_based_export_uses_the_standard_texture_not_the_export() {
+        let project = omsi_livery::model::Project::new("project".into(), "bus.bus".into(), None, "now".into());
+        assert_eq!(studio_base_paint("My exported paint".into(), Some(&project)), "");
+    }
+
+    #[test]
+    fn reopening_a_paint_based_export_uses_its_original_paint() {
+        let project = omsi_livery::model::Project::new("project".into(), "bus.bus".into(), Some("Original paint".into()), "now".into());
+        assert_eq!(studio_base_paint("My exported paint".into(), Some(&project)), "Original paint");
+    }
 }
