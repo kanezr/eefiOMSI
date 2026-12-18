@@ -869,7 +869,10 @@ impl DriverFigure {
             renderer.update_mesh(scene, self.meshes[k].0, pos, nrm, &m.data.uvs);
         }
         let body = v.body_rotation();
-        let at = v.position() + body.transform_point3(floor).as_dvec3();
+        // (on the sprung seat: the driver rides up and down with it, as the seat's mesh and
+        // the driver's eye do, as in OMSI 2, #4353)
+        let anchor = self.anchor() + Vec3::Z * v.seat_travel();
+        let at = v.position() + body.transform_point3(anchor).as_dvec3();
         let xf = body * Mat4::from_rotation_z(-h);
         // lit by the seat's four lamps as Omsi.exe lights a seated person (0x62f7b8 enables
         // them as Direct3D lights for the figure): the bus meshes' point lights, coloured,

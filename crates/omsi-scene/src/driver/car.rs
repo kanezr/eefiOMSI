@@ -15,6 +15,11 @@ pub trait DriverCar {
     fn var(&self, name: &str) -> Option<f32>;
     /// The transform of mesh `i` in the vehicle's frame (`VehicleInstance::mesh_transforms`).
     fn mesh_transform(&self, i: usize) -> Option<Mat4>;
+    /// How far the sprung driver's seat stands above its rest (m): the figure sitting on it
+    /// rides up and down with it, as its mesh does (`VehicleInstance::driver_seat_travel`).
+    fn seat_travel(&self) -> f32 {
+        0.0
+    }
 }
 
 impl DriverCar for VehicleInstance {
@@ -36,6 +41,10 @@ impl DriverCar for VehicleInstance {
 
     fn mesh_transform(&self, i: usize) -> Option<Mat4> {
         self.mesh_transforms.get(i).copied()
+    }
+
+    fn seat_travel(&self) -> f32 {
+        self.driver_seat_travel()
     }
 }
 
