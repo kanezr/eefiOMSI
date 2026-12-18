@@ -23,7 +23,7 @@ if not defined OPENOMSI_VERSION (
     )
   )
 )
-cargo build --release --target %TARGET% -p omsi-app -p omsi-launcher-core
+cargo build --locked --release --target %TARGET% -p omsi-app -p omsi-launcher-core
 if errorlevel 1 goto :failed
 if not exist "dist\windows" mkdir "dist\windows"
 copy /y "target\%TARGET%\release\openomsi.exe" "dist\windows\openomsi.exe" >nul || goto :failed
@@ -38,7 +38,7 @@ if defined OPENOMSI_VERSION (
   )
 )
 if defined TAURI_VERSION set "TAURI_CONFIG={"version":"%TAURI_VERSION%"}"
-cargo build --release --target %TARGET% --manifest-path launcher\src-tauri\Cargo.toml
+cargo build --locked --release --target %TARGET% --manifest-path launcher\src-tauri\Cargo.toml
 if errorlevel 1 goto :failed
 copy /y "launcher\src-tauri\target\%TARGET%\release\openomsi-launcher-app.exe" "dist\windows\openomsi-launcher-app.exe" >nul || goto :failed
 rem (the release package also carries Google's ANGLE - libEGL.dll, libGLESv2.dll and
