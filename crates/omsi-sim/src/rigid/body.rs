@@ -55,6 +55,31 @@ fn smooth_throttle(current: f32, target: f32, dt: f32) -> f32 {
 mod improved_physics_tests {
     use super::*;
 
+    fn test_vehicle() -> Vehicle {
+        let axle = |long, driven| omsi_vehicle::vehicle::Axle {
+            long,
+            max_width: 2.4,
+            min_width: 1.76,
+            wheel_diameter: 0.94,
+            spring: 240.0,
+            max_force: 90.0,
+            damper: 20.0,
+            driven,
+            inertia_inv: 0.0,
+        };
+        Vehicle {
+            mass: 10.2,
+            moment_of_inertia: [600.0, 90.0, 400.0],
+            cog_height: 1.2,
+            rolling_resistance: 1_000.0,
+            rot_pnt_long: -2.7,
+            inv_min_turn_radius: 0.13,
+            axles: vec![axle(3.2, false), axle(-2.6, true)],
+            bounding_box: Some([2.472, 11.663, 2.491, 0.0, 0.001, 1.622]),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn surface_grip_scales_by_kind_wetness_and_puddle_depth() {
         use omsi_geometry::SurfaceKind::*;
@@ -114,6 +139,75 @@ mod improved_physics_tests {
         let mut standard = RigidBody::from_definition_with_bouncy(&definition, &[], false);
         assert_eq!(standard.filter_script_throttle(1.0, 1.0 / 60.0), 1.0);
     }
+
+    #[test]
+    fn rolling_resistance_does_not_keep_a_released_wheel_locked() {
+        let mut rb = RigidBody::from_definition_with_bouncy(&test_vehicle(), &[], true);
+        let wheel = &mut rb.wheels[0];
+        wheel.locked = true;
+        wheel.spin = 0.0;
+        let contact = Contact {
+            r: Vec3::ZERO,
+            fwd: Vec3::Y,
+            right: Vec3::X,
+            base: Vec3::ZERO,
+            drive: 1_000.0,
+            brake: 1_250.0,
+            service_brake: 0.0,
+            grip: 10_000.0,
+            lateral_cap: 0.0,
+            v_long: 0.0,
+            lateral: true,
+            wheel: Some(0),
+        };
+
+        wheel.advance_spin_with_slip(&contact, contact.drive, 1.0 / 120.0);
+
+        assert!(!wheel.locked);
+        assert!(!wheel.slipping);
+    }
+
+    #[test]
+    fn stopped_locked_wheels_recover_lateral_hold_after_brake_release() {
+        let ground = |_: f64, _: f64, _: f64| GroundProbe {
+            below: Some(0.0),
+            above: None,
+        };
+        let mut rb = RigidBody::from_definition_with_bouncy(&test_vehicle(), &[], true);
+        rb.place(DVec3::ZERO, 0.0);
+        for _ in 0..360 {
+            rb.step(1.0 / 120.0, 0.0, &[0.0; 4], 0.0, &ground);
+        }
+        rb.velocity = Vec3::X * 0.1;
+        rb.holding = false;
+        for wheel in &mut rb.wheels {
+            wheel.locked = true;
+            wheel.slipping = true;
+        }
+
+        let heading_before = rb.heading_pitch_bank().0;
+        for _ in 0..120 {
+            rb.step(1.0 / 120.0, 0.0, &[0.0; 4], 0.0, &ground);
+        }
+
+        assert!(rb.holding, "lateral holding did not recover");
+        assert!(rb.velocity.length() < 0.03, "bus drifted at {:?}", rb.velocity);
+        assert!(
+            (rb.heading_pitch_bank().0 - heading_before).abs() < 0.1,
+            "bus turned while stopped"
+        );
+
+        for _ in 0..120 {
+            rb.step(1.0 / 120.0, 12_000.0, &[0.0; 4], 0.0, &ground);
+        }
+        assert!(
+            rb.forward_speed() > 0.1,
+            "bus remained stuck after brake release: speed={}, wheels={:?}",
+            rb.forward_speed(),
+            rb.wheels.iter().map(|w| (w.spin, w.locked, w.slipping, w.on_ground)).collect::<Vec<_>>()
+        );
+    }
+
 }
 
 impl RigidBody {
@@ -642,13 +736,15 @@ impl RigidBody {
                 } else {
                     self.rolling_resistance / n_wheels
                 };
+                let service_brake = brake.get(i).copied().unwrap_or(0.0).max(0.0);
                 contacts.push(Contact {
                     r: r_world,
                     fwd,
                     right,
                     base: f_world + up * n + step,
                     drive: if w.driven { drive_torque / r / driven } else { 0.0 },
-                    brake: brake.get(i).copied().unwrap_or(0.0).max(0.0) + rolling,
+                    brake: service_brake + rolling,
+                    service_brake,
                     grip,
                     lateral_cap: 0.0,
                     v_long,
@@ -710,6 +806,7 @@ impl RigidBody {
                     base: body_fwd * (-9.81 * d.mass * body_fwd.z) - Vec3::Z * d.joint_load,
                     drive: drive * share,
                     brake: (d.brake.max(0.0) + rolling) * share,
+                    service_brake: d.brake.max(0.0) * share,
                     grip: d.load,
                     lateral_cap: 0.0,
                     v_long,
@@ -989,12 +1086,16 @@ impl RigidBody {
             self.holding = false;
         }
         let v_side = self.velocity.dot(rot.mul_vec3(Vec3::X)).abs();
-        if self.bouncy_suspension && v_fwd.abs().max(v_side) > STANDING {
+        let moving = v_fwd.abs().max(v_side) > STANDING;
+        if self.bouncy_suspension && moving {
             self.holding = false;
             return (force, torque);
         }
         if self.bouncy_suspension && !self.holding {
-            return (force, torque);
+            if slipping {
+                return (force, torque);
+            }
+            self.holding = true;
         }
         // (holding, a tyre may pass several times its grip for the moment it takes
         // the body to follow a quick turn of the wheel: OMSI sets the yaw rate outright)

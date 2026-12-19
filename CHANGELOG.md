@@ -4,6 +4,16 @@ Releases are started by hand from `main` as the beta `MAJOR.MINOR.PATCH`, and te
 promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the downloads are on the
 [Releases](https://github.com/kanezr/eefiOMSI/releases) page.'
 
+## eefiOMSI v0.4.1
+
+## Fixes
+- **Improved physics no longer turns or glides while stopped**: stationary locked wheels no
+  longer count as slipping, and the lateral tyre-hold state can recover after the vehicle
+  slows down and wheel slip ends.
+- **Vehicles can pull away after stopping at a scheduled stop**: releasing the brake no
+  longer leaves rolling resistance mistaken for an applied service brake, so locked wheels
+  can unlock and the lateral hold can resume.
+  
 ## eefiOMSI v0.4.0
 
 ## Livery Studio

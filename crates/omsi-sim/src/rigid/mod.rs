@@ -397,7 +397,7 @@ impl RigidWheel {
     fn advance_spin_with_slip(&mut self, c: &Contact, f_long: f32, h: f32) {
         let r = self.radius.max(0.05);
         let brake = c.brake.max(0.0);
-        if self.locked && brake <= (c.drive - f_long).abs() {
+        if self.locked && (c.service_brake <= 1.0 || c.service_brake <= (c.drive - f_long).abs()) {
             self.locked = false;
         }
         if self.locked {
@@ -415,7 +415,7 @@ impl RigidWheel {
         if self.locked {
             self.spin = 0.0;
         }
-        self.slipping = self.locked
+        self.slipping = (self.locked && c.v_long.abs() > STANDING)
             || (self.spin * r - c.v_long).abs() > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps;
         self.rpm = self.spin * 60.0 / std::f32::consts::TAU;
         self.rotation_deg = (self.rotation_deg + self.spin.to_degrees() * h).rem_euclid(360.0);
@@ -459,6 +459,8 @@ struct Contact {
     drive: f32,
     /// What the brake (and the rolling resistance) can hold.
     brake: f32,
+    /// Scripted brake force, excluding rolling resistance.
+    service_brake: f32,
     grip: f32,
     lateral_cap: f32,
     v_long: f32,
