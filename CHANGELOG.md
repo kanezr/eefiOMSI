@@ -6,6 +6,12 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 
 ## eefiOMSI v0.4.1
 
+## New
+- **Every road type now has tyre-road audio**: player buses receive a genuine looping
+  road-noise voice based on speed, surface class, snow/wetness and `.surf` cobblestone
+  displacement. Cobblestone and paving are louder and rougher, soft ground and gravel use
+  a heavier tire rumble, and wet/snow states reduce or soften the road loop.
+
 ## Fixes
 - **Improved physics no longer turns or glides while stopped**: stationary locked wheels no
   longer count as slipping, and the lateral tyre-hold state can recover after the vehicle
@@ -25,10 +31,6 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   suspension reads the road height map under each tyre and feeds its signed displacement
   into force-feedback vibration. Speed and texture amplitude produce a stronger cobblestone
   rumble instead of treating every dry road as the same surface.
-- **Every road type now has tyre-road audio**: player buses receive a genuine looping
-  road-noise voice based on speed, surface class, snow/wetness and `.surf` cobblestone
-  displacement. Cobblestone and paving are louder and rougher, soft ground and gravel use
-  a heavier tire rumble, and wet/snow states reduce or soften the road loop.
 - **Force feedback recovers when a wheel effect fails to start or is reacquired**: DirectInput
   retries starting the steering force while driving instead of silently leaving the G27 or
   another wheel without steering and road feedback.
