@@ -1020,7 +1020,7 @@ impl Micro {
         let fine = 1.0 - (v / 0.4 / 40.0).clamp(0.0, 1.0);
         let shape = ride(self.roll / 6.0) * 0.34 + ride(self.roll / 2.2 + 5.3) * 0.26 + ride(self.roll / 0.9 + 11.9) * 0.4;
         let surface = grain(self.roll / 0.25) * 0.55 + grain(self.roll / 0.1 + 31.7) * 0.45 * fine;
-        let tarmac = (shape * 0.85 + surface * 0.15) * drive * rough * 0.25 * road;
+        let tarmac = (shape * 0.85 + surface * 0.15) * drive * rough * 0.38 * road;
         // The engine's buzz, each part on the rate it really runs at: the crankshaft
         // turning, the firing pulses above it, and a low rumble under both standing for the
         // mass the frame works against. A wheel is told its force once a frame, so nothing
@@ -1041,9 +1041,9 @@ impl Micro {
         let mount = 0.7 + 0.6 * load.clamp(0.0, 1.0);
         let lump = 0.6 + 0.4 * (self.rpm / 2400.0).clamp(0.0, 1.0);
         let hum = running * mount * lump
-            * (self.crank.sin() * room(self.rpm / 60.0) * 0.03
-                + self.firing.sin() * room(self.rpm / 30.0) * 0.02
-                + self.mass.sin() * (self.rpm / 2400.0).min(1.0) * 0.055)
+            * (self.crank.sin() * room(self.rpm / 60.0) * 0.038
+                + self.firing.sin() * room(self.rpm / 30.0) * 0.028
+                + self.mass.sin() * (self.rpm / 2400.0).min(1.0) * 0.075)
             * engine;
         tarmac + hum
     }
@@ -1778,17 +1778,17 @@ fn wheel_force(f: &FfInput, x: f32, x0: f32, t: &mut f32, k_springs: f32, k_effe
     // alone that brings the wheel back, slowly - the bus driver lets the wheel slide back
     // through the hands. Firmer only as the speed builds (#2103: a strong pull at town speed
     // snapped the wheel back as if the tyres had no grip).
-    let spring_strength = (0.12 + 0.38 * v / (v + 20.0)) * (1.0 + 0.5 * road_speed);
+    let spring_strength = (0.18 + 0.48 * v / (v + 20.0)) * (1.0 + 0.55 * road_speed);
     let moving_steering_gain = 1.0 + 0.18 * v / (v + 8.0);
     // More return torque at small and medium angles, where wheel friction can
     // otherwise stop the return. Compensate wheel friction near the centre with
     // a smooth extra torque, tapered away at larger angles. It crosses zero
     // continuously so there is no fixed kick when the wheel passes the centre.
-    let centre_return = 0.025 * x / (x * x + 0.004 * 0.004).sqrt() / (1.0 + (x / 0.12).powi(4));
+    let centre_return = 0.028 * x / (x * x + 0.004 * 0.004).sqrt() / (1.0 + (x / 0.12).powi(4));
     // The tyre cannot self-align the steering while the bus is stationary. Preserve
     // parking drag against wheel movement, and bring the spring back as it rolls.
     let spring = -(spring_strength * x / (0.5 + 1.15 * x.abs()) + centre_return) * rolling;
-    let road_align = -(f.lateral_accel / 9.81).clamp(-0.45, 0.45) * 0.25 * (v / 5.0).clamp(0.0, 1.0) * rolling;
+    let road_align = -(f.lateral_accel / 9.81).clamp(-0.45, 0.45) * 0.32 * (v / 5.0).clamp(0.0, 1.0) * rolling;
     // Assisted steering should not demand ever more hand force near full lock.
     let lock_assist = 1.0 / (1.0 + 0.55 * x * x);
     let turning_speed = ((x - x0) / dt).clamp(-4.0, 4.0);
@@ -1813,7 +1813,8 @@ fn wheel_force(f: &FfInput, x: f32, x0: f32, t: &mut f32, k_springs: f32, k_effe
     // otherwise stop short)
     let back = ((0.03 - x * turning_speed.signum()) / 0.06).clamp(0.0, 1.0);
     let fast_back = 0.35 * (turning_speed.abs() - 0.15).max(0.0) * turning_speed.signum() * back * back * (3.0 - 2.0 * back);
-    let damping = -(0.03 * turning_speed + fast_back) * rolling;
+    let turning_outward = turning_speed * x > 0.0;
+    let damping = -(if turning_outward { 0.03 } else { 0.06 } * turning_speed + fast_back) * rolling;
     *t += dt;
     let period = (f.vib_period * 0.01).max(0.02);
     let shake = f.vib_amp.clamp(0.0, 1.0) * VIB_SHARE * (std::f32::consts::TAU * *t / period).sin();
@@ -2472,6 +2473,14 @@ mod button_tests {
         // Moving to the right at a standstill, it is held back by tyre scrub.
         let turning = super::wheel_force(&f(0.0), 0.0, -0.05, &mut t, 1.0, 1.0);
         assert!(turning < 0.0);
+    }
+
+    #[test]
+    fn realistic_bus_force_is_felt_but_not_at_full_lock() {
+        let mut t = 0.0;
+        let f = super::FfInput { on: true, kmh: 30.0, dt: 0.016, ..Default::default() };
+        let held = super::wheel_force(&f, 0.5, 0.5, &mut t, 1.0, 1.0);
+        assert!(held.abs() > 0.15 && held.abs() < 0.75, "{held}");
     }
 
     #[test]

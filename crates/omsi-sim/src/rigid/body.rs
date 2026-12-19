@@ -826,10 +826,10 @@ impl RigidBody {
             let slip_tires = self.bouncy_suspension && !omsi_cfg::flags::OMSI_NO_WHEEL_SLIP.is_set();
             for (k, c) in contacts.iter().enumerate() {
                 let slip_active = c.v_long.abs() > STANDING
-                    || c.drive.abs() > 1.0
                     || c.wheel.is_some_and(|i| {
-                        (self.wheels[i].spin * self.wheels[i].radius - c.v_long).abs()
-                            > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps
+                        c.drive.abs() > 1.0
+                            || (self.wheels[i].spin * self.wheels[i].radius - c.v_long).abs()
+                                > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps
                     });
                 if slip_tires && slip_active {
                     if let Some(i) = c.wheel {
@@ -860,10 +860,10 @@ impl RigidBody {
                 .filter(|&k| {
                     let c = &contacts[k];
                     let slip_active = c.v_long.abs() > STANDING
-                        || c.drive.abs() > 1.0
                         || c.wheel.is_some_and(|i| {
-                            (self.wheels[i].spin * self.wheels[i].radius - c.v_long).abs()
-                                > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps
+                            c.drive.abs() > 1.0
+                                || (self.wheels[i].spin * self.wheels[i].radius - c.v_long).abs()
+                                    > EXPERIMENTAL_PHYSICS_CONFIG.slipping_threshold_mps
                         });
                     c.v_long.abs() <= STANDING
                         && !(slip_tires && slip_active)

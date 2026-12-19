@@ -13,6 +13,17 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **Vehicles can pull away after stopping at a scheduled stop**: releasing the brake no
   longer leaves rolling resistance mistaken for an applied service brake, so locked wheels
   can unlock and the lateral hold can resume.
+- **Articulated pusher buses such as the GN92 work in Improved Physics**: coupled rear
+  sections now keep their drive and brake forces when they have no front-section wheels,
+  instead of excluding the joint contact from standing and traction calculations.
+- **Force feedback now remains active after device calibration**: DirectInput force effects
+  are restored to infinite duration and full gain after a calibration pulse, so the test
+  cannot leave the wheel force effect in a short, one-shot state. Steering return, damping,
+  road texture and engine vibration are stronger and clearer, while device strength limits
+  remain adjustable.
+- **Force feedback recovers when a wheel effect fails to start or is reacquired**: DirectInput
+  retries starting the steering force while driving instead of silently leaving the G27 or
+  another wheel without steering and road feedback.
   
 ## eefiOMSI v0.4.0
 

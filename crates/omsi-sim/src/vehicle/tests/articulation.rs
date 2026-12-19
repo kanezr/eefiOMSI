@@ -301,6 +301,47 @@ fn a_rear_sections_bend_follows_from_the_joint() {
     assert_eq!(t.axle_steer(0), Some(0.0));
 }
 
+/// The stock GN92's rear section supplies its driven axle and brakes.
+#[test]
+#[ignore = "needs the original OMSI 2 install (OMSI_ROOT)"]
+fn improved_physics_drives_and_brakes_the_stock_gn92_pusher() {
+    let root = original_root();
+    let bus = root.join("Vehicles/MAN_NL_NG/MAN_GN92_main.bus");
+    let trail = root.join("Vehicles/MAN_NL_NG/MAN_GN92_trail.bus");
+    require_content(&[&bus, &trail]);
+    let ty = Arc::new(VehicleType::load(&root, &bus).expect("GN92"));
+    let mut v = VehicleInstance::new(ty, VehicleHost::new(crate::SimClock::default()));
+    v.attach_trailer_ex(Arc::new(VehicleType::load(&root, &trail).expect("GN92 trail")), false);
+    crate::rigid::set_improved_physics(true);
+    v.enable_rigid_body();
+    crate::rigid::set_improved_physics(false);
+
+    let parts = v.coupled_parts();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].driven_wheels, 2);
+    assert!(parts[0].driven_load > 0.0);
+    assert!(v.physics.wheels.iter().all(|axle| !axle[0].driven));
+
+    let dt = 1.0 / 60.0;
+    for _ in 0..600 {
+        v.put(v.v_m_wheel, 9_000.0);
+        v.step_physics(dt);
+        v.update_trailers(dt);
+    }
+    assert!(v.physics.speed > 3.0, "rear-driven GN92 only reached {:.2} m/s", v.physics.speed);
+
+    assert!(v.set_var("Axle_Brakeforce_2_L", 30_000.0));
+    assert!(v.set_var("Axle_Brakeforce_2_R", 30_000.0));
+    let braking = v.coupled_parts();
+    assert!(braking[0].brake >= 59_000.0);
+    for _ in 0..300 {
+        v.put(v.v_m_wheel, 0.0);
+        v.step_physics(dt);
+        v.update_trailers(dt);
+    }
+    assert!(v.physics.speed.abs() < 0.1, "GN92 did not stop: {:.2} m/s", v.physics.speed);
+}
+
 /// The rear section of an articulated bus on a viaduct stays on the deck: one frame with
 /// no deck under its axle (a gap at a joint) does not drop it onto the road below, and
 /// one that had sunk under the deck finds it again (#135).

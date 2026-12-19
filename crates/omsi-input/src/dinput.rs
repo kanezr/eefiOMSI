@@ -103,6 +103,7 @@ pub struct Device {
     /// Consecutive Poll/GetDeviceState failures after the usual reacquire attempt.
     read_failures: u8,
     ff: Option<IDirectInputEffect>,
+    ff_started: bool,
     ff_error_logged: bool,
     /// The periodic effect of the shaking, the magnitude and period last given it, and when
     /// (set at most 100 times a second, as the constant force).
@@ -210,6 +211,7 @@ fn axis_value(raw: i32, (min, max): (i32, i32)) -> f32 {
 impl Device {
     fn invalidate(&mut self, events: &mut Vec<(String, usize, bool)>) {
         invalidate_state(&self.name, &mut self.state, &mut self.valid, events);
+        self.ff_started = false;
         self.vib_last = (0, 0);
         self.vib_at = None;
         unsafe {
@@ -793,7 +795,7 @@ impl DirectInput {
                     }
                     d.ff_error_logged = false;
                     if let Some(e) = d.ff.as_ref() {
-                        let _ = e.Start(1, 0);
+                        d.ff_started = e.Start(1, 0).is_ok();
                     }
                 } else {
                     self.events.extend(state_release_events(&d.name, &d.state));
@@ -998,6 +1000,7 @@ impl DirectInput {
             }
             let ff_axis = ff_axis.unwrap_or(0);
             let mut ff = None;
+            let mut ff_started = false;
             let mut vib = None;
             if wants_ff {
                 // the wheel's own centring off: the game's forces take its place
@@ -1037,7 +1040,9 @@ impl DirectInput {
                     Ok(()) => {
                         if let Some(e) = e.as_ref() {
                             if let Err(err) = e.Start(1, 0) {
-                                log::warn!("{name}: force feedback effect could not start ({err})");
+                                log::warn!("{name}: force feedback effect could not start ({err}); will retry while driving");
+                            } else {
+                                ff_started = true;
                             }
                         }
                         ff = e;
@@ -1089,6 +1094,7 @@ impl DirectInput {
                 valid: false,
                 read_failures: 0,
                 ff,
+                ff_started,
                 ff_error_logged: false,
                 vib,
                 vib_last: (0, 0),
@@ -1346,6 +1352,8 @@ impl DirectInput {
             let mut eff = DIEFFECT {
                 dwSize: std::mem::size_of::<DIEFFECT>() as u32,
                 dwFlags: DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS,
+                dwDuration: u32::MAX,
+                dwGain: DI_FFNOMINALMAX,
                 cAxes: 1,
                 rgdwAxes: axes.as_mut_ptr(),
                 rglDirection: dirs.as_mut_ptr(),
@@ -1354,19 +1362,19 @@ impl DirectInput {
                 ..Default::default()
             };
             unsafe {
-                // (a device taken away - the window left the front - is taken again)
-                // (no DIEP_START: it restarts the effect on every update, and a Logitech
-                // driver answers a hundred restarts a second with jerks and a buzz; the
-                // effect is started once, when it is made and when the focus is back)
-                let result = e.SetParameters(&mut eff, DIEP_TYPESPECIFICPARAMS);
-                let result = if result.is_err() {
-                    reacquire(&d.dev, true);
-                    e.SetParameters(&mut eff, DIEP_TYPESPECIFICPARAMS | DIEP_START)
-                } else {
-                    result
+                let result = match e.SetParameters(&mut eff, DIEP_DURATION | DIEP_GAIN | DIEP_TYPESPECIFICPARAMS) {
+                    Ok(()) if d.ff_started => Ok(()),
+                    Ok(()) => e.Start(1, 0),
+                    Err(_) => {
+                        reacquire(&d.dev, true);
+                        e.SetParameters(&mut eff, DIEP_DURATION | DIEP_GAIN | DIEP_TYPESPECIFICPARAMS | DIEP_START)
+                    }
                 };
                 match result {
-                    Ok(_) => d.ff_error_logged = false,
+                    Ok(_) => {
+                        d.ff_started = true;
+                        d.ff_error_logged = false;
+                    }
                     Err(err) if !d.ff_error_logged => {
                         log::warn!("{name}: force feedback effect could not be updated ({err})");
                         d.ff_error_logged = true;
