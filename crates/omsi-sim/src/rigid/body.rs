@@ -255,7 +255,7 @@ impl RigidBody {
                 .max(2.0 * TYRE_DAMPING_RATIO * (tyre_k * unsprung_mass).sqrt());
             for side in [-1.0f32, 1.0] {
                 let inertia_inv = if a.inertia_inv > 0.0 { a.inertia_inv } else { DEFAULT_INERTIA_INV };
-                wheels.push(RigidWheel { spin: 0.0, slipping: false, locked: false, inertia_inv, attach: Vec3::new(side * inner, a.long, z), lever: side * (outer - inner), radius: r, driven: a.driven, steered: (a.long - front_long).abs() < 0.01, steer: 0.0, tyre_k, tyre_c, spring: k, damper: c, max_force, spring_factor: EXPERIMENTAL_PHYSICS_CONFIG.default_spring_factor, rest_load: 0.0, compression: 0.0, compression_rate: 0.0, touch: None, on_ground: true, rotation_deg: 0.0, rpm: 0.0, load: 0.0, ground_z: 0.0, ground_seen: false, walls: Vec::new(), step_force: 0.0, surface_kind: omsi_geometry::SurfaceKind::Unknown, surface_wetness: 0.0, puddle_depth: 0.0 });
+                wheels.push(RigidWheel { spin: 0.0, slipping: false, locked: false, inertia_inv, attach: Vec3::new(side * inner, a.long, z), lever: side * (outer - inner), radius: r, driven: a.driven, steered: (a.long - front_long).abs() < 0.01, steer: 0.0, tyre_k, tyre_c, spring: k, damper: c, max_force, spring_factor: EXPERIMENTAL_PHYSICS_CONFIG.default_spring_factor, rest_load: 0.0, compression: 0.0, compression_rate: 0.0, touch: None, on_ground: true, rotation_deg: 0.0, rpm: 0.0, load: 0.0, ground_z: 0.0, ground_seen: false, walls: Vec::new(), step_force: 0.0, surface_kind: omsi_geometry::SurfaceKind::Unknown, surface_wetness: 0.0, puddle_depth: 0.0, surface_roughness: 0.0 });
                 wheel_axle.push(ai);
             }
         }
@@ -577,6 +577,7 @@ impl RigidBody {
                 wheel.surface_kind = sample.kind;
                 wheel.surface_wetness = sample.wet;
                 wheel.puddle_depth = sample.depth;
+                wheel.surface_roughness = sample.roughness;
             }
             self.stop_at_faces(&tyre, rot, h);
             let open_diff = self.bouncy_suspension && !omsi_cfg::flags::OMSI_NO_DIFF.is_set();

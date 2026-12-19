@@ -884,6 +884,8 @@ pub struct FfInput {
     pub vib_period: f32,
     /// `StreetCond` of the road under the wheels: 0 dry, 1 wet, 2 covered in snow.
     pub street_cond: f32,
+    /// Signed `.surf` texture displacement at the tyres (metres), up to about 0.02 m.
+    pub road_roughness: f32,
     /// The engine's speed (rpm; 0 while it is not running).
     pub engine_rpm: f32,
     /// How hard the engine is working (0..1).
@@ -979,6 +981,8 @@ impl ScriptVib {
 struct Micro {
     /// The distance the bus has rolled (m).
     roll: f32,
+    /// Signed road-surface displacement reported by `.surf` height maps (m).
+    roughness: f32,
     /// The engine's speed, with the twitches of the script that writes it taken out (rpm).
     rpm: f32,
     /// Where each part of the engine's buzz stands (rad). Each is kept on its own because a
@@ -1020,7 +1024,8 @@ impl Micro {
         let fine = 1.0 - (v / 0.4 / 40.0).clamp(0.0, 1.0);
         let shape = ride(self.roll / 6.0) * 0.34 + ride(self.roll / 2.2 + 5.3) * 0.26 + ride(self.roll / 0.9 + 11.9) * 0.4;
         let surface = grain(self.roll / 0.25) * 0.55 + grain(self.roll / 0.1 + 31.7) * 0.45 * fine;
-        let tarmac = (shape * 0.85 + surface * 0.15) * drive * rough * 0.38 * road;
+        let map_texture = 1.0 + (self.roughness.abs() / 0.02).clamp(0.0, 1.0) * 1.8;
+        let tarmac = (shape * 0.85 + surface * 0.15) * drive * rough * 0.38 * map_texture * road;
         // The engine's buzz, each part on the rate it really runs at: the crankshaft
         // turning, the firing pulses above it, and a low rumble under both standing for the
         // mass the frame works against. A wheel is told its force once a frame, so nothing
@@ -1587,6 +1592,7 @@ impl Controllers {
         };
         // the trembling of the tarmac and of the engine, which never stops while the bus
         // runs and needs no fade of its own
+        self.ff_micro.roughness += (f.road_roughness.clamp(-0.02, 0.02) - self.ff_micro.roughness) * (f.dt / 0.12).clamp(0.0, 1.0);
         let micro = if on {
             self.ff_micro.sample(f.dt, f.kmh, f.street_cond, f.engine_rpm, f.engine_load, self.ff_road, self.ff_engine)
         } else {

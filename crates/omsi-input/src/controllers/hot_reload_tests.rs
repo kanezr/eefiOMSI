@@ -41,7 +41,7 @@ fn hot_reload_keeps_device_owner_and_ffb_runtime_state() {
     c.ff_lateral = 0.25;
     c.ff_bump = 0.75;
     c.ff_bump_age = 0.125;
-    c.ff_micro = Micro { roll: 10.0, rpm: 850.0, crank: 0.1, firing: 0.2, mass: 0.3 };
+    c.ff_micro = Micro { roll: 10.0, roughness: 0.012, rpm: 850.0, crank: 0.1, firing: 0.2, mass: 0.3 };
     c.ff_vib = ScriptVib { amp: 0.4, period: 2.0, t: 0.12 };
     c.ff_rumble = 0.6;
     c.steer = Some(("Test wheel".into(), 0.2, 0.1, true));

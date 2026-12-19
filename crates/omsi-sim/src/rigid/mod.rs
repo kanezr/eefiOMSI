@@ -213,6 +213,7 @@ pub struct GroundSample {
     pub puddle: f32,
     pub depth: f32,
     pub wet: f32,
+    pub roughness: f32,
 }
 
 /// What the wheels of a vehicle stand on.
@@ -323,6 +324,7 @@ pub struct RigidWheel {
     pub surface_kind: omsi_geometry::SurfaceKind,
     pub surface_wetness: f32,
     pub puddle_depth: f32,
+    pub surface_roughness: f32,
 }
 
 fn sign(x: f32) -> f32 {

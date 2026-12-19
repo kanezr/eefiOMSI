@@ -46,6 +46,7 @@ fn improved_physics_samples_each_contact_surface() {
         puddle: 1.0,
         depth: 1.0,
         wet: 1.0,
+        roughness: 0.012,
     };
     rb.step_with_surface(1.0 / 60.0, 0.0, &[0.0; 4], 0.0, &ground, &surface);
     assert!(rb.wheels.iter().all(|w| {

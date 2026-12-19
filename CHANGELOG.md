@@ -21,6 +21,14 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   cannot leave the wheel force effect in a short, one-shot state. Steering return, damping,
   road texture and engine vibration are stronger and clearer, while device strength limits
   remain adjustable.
+- **Cobblestone and `.surf` road textures now shake and rattle realistically**: wheel
+  suspension reads the road height map under each tyre and feeds its signed displacement
+  into force-feedback vibration. Speed and texture amplitude produce a stronger cobblestone
+  rumble instead of treating every dry road as the same surface.
+- **Every road type now has tyre-road audio**: player buses receive a genuine looping
+  road-noise voice based on speed, surface class, snow/wetness and `.surf` cobblestone
+  displacement. Cobblestone and paving are louder and rougher, soft ground and gravel use
+  a heavier tire rumble, and wet/snow states reduce or soften the road loop.
 - **Force feedback recovers when a wheel effect fails to start or is reacquired**: DirectInput
   retries starting the steering force while driving instead of silently leaving the G27 or
   another wheel without steering and road feedback.

@@ -111,6 +111,9 @@ impl RuntimeSound {
 
 pub struct SoundSet {
     sounds: Vec<RuntimeSound>,
+    road_clip: Option<Arc<Clip>>,
+    road_voice: Option<VoiceId>,
+    road_gain: f32,
     /// The `[sound_ai]`/`[sound_scenery]` share of this set (the settings' sliders).
     pub master: f32,
     /// Folder of the sound config: files of `(T.F.)` triggers resolve against it.
@@ -231,6 +234,83 @@ struct Eval {
 }
 
 impl SoundSet {
+    /// Procedural tyre-road loop for every bus. OMSI sound configs normally provide wet
+    /// lanes and engine sounds, but no general dry cobblestone/asphalt loop. This loop is
+    /// based on the tyre surface class and `.surf` displacement instead of inventing a
+    /// trigger or replacing the vehicle's own sounds.
+    pub fn update_road(
+        &mut self,
+        engine: &AudioEngine,
+        kmh: f32,
+        kind: u8,
+        roughness: f32,
+        street_cond: f32,
+        inside: bool,
+    ) {
+        let speed = kmh.abs() / 3.6;
+        let target = if speed < 0.35 {
+            0.0
+        } else {
+            let drive = (speed / 12.0).clamp(0.0, 1.0);
+            let cobble = roughness.abs().clamp(0.0, 0.02) / 0.02;
+            let surface = match kind {
+                2 => 0.10 + cobble * 0.11, // Paving/cobblestone
+                3 => 0.12 + cobble * 0.08, // Kerb
+                4 => 0.10,                 // Soft ground/gravel
+                5 => 0.045,                // Snow
+                1 => 0.060,                // Concrete
+                _ => 0.075,                // Asphalt/unknown
+            };
+            let wet = (street_cond.clamp(0.0, 2.0) <= 1.0)
+                .then(|| 1.0 - 0.35 * street_cond.clamp(0.0, 1.0))
+                .unwrap_or(0.55);
+            let cabin = if inside { 0.58 } else { 0.82 };
+            surface * drive * wet * cabin
+        };
+        let blend = if target > self.road_gain { 0.12 } else { 0.05 };
+        self.road_gain += (target - self.road_gain) * blend;
+
+        if self.road_gain < 0.002 {
+            if let Some(id) = self.road_voice.take() {
+                engine.stop(id);
+            }
+            self.road_gain = 0.0;
+            return;
+        }
+        if self.road_clip.is_none() {
+            let rate = 22_050u32;
+            let frames = (rate as usize) * 2;
+            let mut samples = vec![0i16; frames];
+            let mut state = 0x9E37_79B9_7F4A_7C15u64;
+            let mut low = 0.0f32;
+            for (i, sample) in samples.iter_mut().enumerate() {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let noise = ((state as i32) as f32 / i32::MAX as f32).clamp(-1.0, 1.0);
+                low += (noise - low) * 0.08;
+                let fine = noise * 0.24 + low * 0.76;
+                let t = i as f32 / rate as f32;
+                let seam = (t * 26.0 * std::f32::consts::TAU).sin().mul_add(0.10, 1.0);
+                *sample = (fine * 7_000.0 * seam).clamp(-12_000.0, 12_000.0) as i16;
+            }
+            self.road_clip = Some(Arc::new(Clip { sample_rate: rate, channels: 1, samples }));
+        }
+        let clip = self.road_clip.as_ref().expect("road clip was created");
+        let pitch = (0.80 + (speed / 22.0).clamp(0.0, 1.4)).clamp(0.80, 2.20);
+        let params = VoiceParams {
+            gain: self.road_gain,
+            pitch,
+            looping: true,
+            lowpass_hz: if inside { 3_200.0 } else { 0.0 },
+            ..Default::default()
+        };
+        match self.road_voice {
+            Some(id) => engine.set_params(id, params),
+            None => self.road_voice = Some(engine.play_from_random_place(clip.clone(), params)),
+        }
+    }
+
     /// The files of a sound config's fixed clips (`dir` as for [`SoundSet::new`]), for
     /// [`AudioEngine::clips_ready`].
     pub fn clip_paths(cfg: &SoundCfg, dir: &Path) -> Vec<std::path::PathBuf> {
@@ -260,6 +340,9 @@ impl SoundSet {
             .collect();
         SoundSet {
             sounds,
+            road_clip: None,
+            road_voice: None,
+            road_gain: 0.0,
             master: 1.0,
             dir: dir.to_path_buf(),
             inside: false,
@@ -748,6 +831,10 @@ impl SoundSet {
                 engine.stop(id);
             }
         }
+        if let Some(id) = self.road_voice.take() {
+            engine.stop(id);
+        }
+        self.road_gain = 0.0;
         for (_, p) in &mut self.parts {
             p.stop_all(engine);
         }
@@ -1157,6 +1244,34 @@ mod tests {
         assert!(e.audible && (e.pitch - 2.0).abs() < 1e-4, "{}", e.pitch);
     }
 
+    #[test]
+    fn road_loop_starts_for_cobblestone_and_stops_at_rest() {
+        let e = AudioEngine::capture(48_000);
+        let mut set = SoundSet {
+            sounds: Vec::new(),
+            road_clip: None,
+            road_voice: None,
+            road_gain: 0.0,
+            master: 1.0,
+            dir: Default::default(),
+            inside: true,
+            amount: 1.0,
+            ai: false,
+            listener_vehicle: false,
+            muffled: true,
+            parts: Vec::new(),
+            vars: None,
+        };
+        set.update_road(&e, 30.0, 2, 0.02, 0.0, true);
+        assert!(set.road_voice.is_some());
+        assert!(set.road_gain > 0.0);
+        for _ in 0..120 {
+            set.update_road(&e, 0.0, 2, 0.02, 0.0, true);
+        }
+        assert!(set.road_voice.is_none());
+        assert!(set.road_gain < 0.0001);
+    }
+
     /// The SD200's door hit: `[volcurve] doorSpeed_0` from 1 at -1 down to 0 at -0.5,
     /// fired while the door still closes at -1 m/s; by the frame's end the script has turned
     /// the speed round. The volume is the one of the moment it fired (#676).
@@ -1171,7 +1286,7 @@ mod tests {
             ..Default::default()
         };
         let sounds = (0..3).map(|_| RuntimeSound::new(entry.clone(), Some(clip.clone()))).collect();
-        let mut set = SoundSet { sounds, master: 1.0, dir: Default::default(), inside: false, amount: 0.0, ai: false, listener_vehicle: false, muffled: false, parts: Vec::new(), vars: None };
+        let mut set = SoundSet { sounds, road_clip: None, road_voice: None, road_gain: 0.0, master: 1.0, dir: Default::default(), inside: false, amount: 0.0, ai: false, listener_vehicle: false, muffled: false, parts: Vec::new(), vars: None };
         let reads = std::cell::Cell::new(0);
         let var = |n: &str| {
             reads.set(reads.get() + 1);
@@ -1197,7 +1312,7 @@ mod tests {
         assert_eq!(eval(&ctx(2, true), hit.clone(), &now).gain, 0.0, "read at the frame's end: silent");
         let fired = |n: &str| at_fire("ev_doorhitclose_0", n).or_else(|| now(n));
         assert_eq!(eval(&ctx(2, true), hit.clone(), &fired).gain, 1.0);
-        let set = SoundSet { sounds: vec![RuntimeSound::new(hit.clone(), None)], master: 1.0, dir: Default::default(), inside: true, amount: 1.0, ai: false, listener_vehicle: true, muffled: false, parts: Vec::new(), vars: None };
+        let set = SoundSet { sounds: vec![RuntimeSound::new(hit.clone(), None)], road_clip: None, road_voice: None, road_gain: 0.0, master: 1.0, dir: Default::default(), inside: true, amount: 1.0, ai: false, listener_vehicle: true, muffled: false, parts: Vec::new(), vars: None };
         assert_eq!(set.curve_triggers(), vec!["ev_doorhitclose_0".to_string()]);
     }
 
@@ -1213,7 +1328,7 @@ mod tests {
             vol_curves: vec![VolCurve { variable: "door_speed".into(), points: vec![(-1.0, 1.0), (0.0, 0.0)] }],
             ..Default::default()
         };
-        let make = || SoundSet { sounds: vec![RuntimeSound::new(entry.clone(), Some(clip.clone()))], master: 1.0,
+        let make = || SoundSet { sounds: vec![RuntimeSound::new(entry.clone(), Some(clip.clone()))], road_clip: None, road_voice: None, road_gain: 0.0, master: 1.0,
             dir: Default::default(), inside: false, amount: 0.0, ai: false, listener_vehicle: false,
             muffled: false, parts: Vec::new(), vars: None };
         let mut set = make();

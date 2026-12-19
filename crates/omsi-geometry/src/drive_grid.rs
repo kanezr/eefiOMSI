@@ -337,6 +337,41 @@ impl DriveGrid {
         best
     }
 
+    /// The signed height displacement of the `.surf` map at a road point.  Flat road
+    /// surfaces have no displacement; cobble/slab maps provide the texture-scale shake
+    /// that wheel suspension and force feedback should reproduce.
+    pub fn surface_roughness_at(&self, x: f32, y: f32, top: f32) -> f32 {
+        if self.cells == 0 || x < 0.0 || y < 0.0 {
+            return 0.0;
+        }
+        let (cx, cy) = ((x / self.cell) as usize, (y / self.cell) as usize);
+        if cx >= self.cells || cy >= self.cells {
+            return 0.0;
+        }
+        let k = cy * self.cells + cx;
+        let mut best: Option<(f32, f32)> = None;
+        for &i in &self.items[self.start[k] as usize..self.start[k + 1] as usize] {
+            if self.ridge.get(i as usize).copied().unwrap_or(false) || !self.reaches(i, x, y) {
+                continue;
+            }
+            let [a, b, c] = self.tris[i as usize];
+            let Some((l1, l2, l3)) = plan_weights(a, b, c, x, y, SEAM_TOLERANCE) else { continue };
+            let z = l1 * a.z + l2 * b.z + l3 * c.z;
+            if z > top {
+                continue;
+            }
+            let lift = if let Some(&(m, uv)) = self.bump_of.get(i as usize).and_then(|&b| self.bumps.get(b as usize)) {
+                self.maps[m as usize].lift(uv[0] * l1 + uv[1] * l2 + uv[2] * l3)
+            } else {
+                0.0
+            };
+            if best.is_none_or(|(old, _)| z + lift > old) {
+                best = Some((z + lift, lift));
+            }
+        }
+        best.map_or(0.0, |(_, lift)| lift)
+    }
+
     /// Bucket the triangles of a tile `tile` metres wide; those entirely outside are dropped.
     pub fn build(&mut self, tile: f32) {
         let n = ((tile / Self::CELL).ceil() as usize).max(1);
