@@ -956,7 +956,6 @@ impl RigidBody {
             // none ("the engine revs but the bus gets slower the more I steer")
             let across = (1.0 - w.attach.x * kappa).max(0.2);
             w.steer = ((w.attach.y - self.rot_pnt_long) * kappa / across).atan().clamp(-1.05, 1.05);
-            w.steered = w.steer != 0.0;
         }
         self.steer_deg = ((front - self.rot_pnt_long) * kappa).atan().clamp(-1.05, 1.05).to_degrees();
     }

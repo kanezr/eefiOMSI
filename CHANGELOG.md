@@ -21,6 +21,15 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
   large for 750 ms. The selected tier stays capped by `mirror_size` and is updated in place
   without replacing the texture ID or rebinding every mirror unnecessarily.
 
+## Fixes
+- **Force feedback: the steering wheel feels the front wheels' bumps fully, the rear wheels'
+  softer**: only the front axle counts as the one the steering turns. On a bus whose rear axle
+  lies a few centimetres off its turning line (the NL202), the rear wheels' bumps reached the
+  steering wheel at full strength while it was turned, and with the steering centred every bus's
+  front bumps came through at 0.55. With the realistic model's developer flag, a rear wheel's
+  kerb hit no longer kicks the steering wheel either.
+- AI traffic now keeps cars to the road past a bus bay.
+
 ## eefiOMSI v0.4.1
 
 ## New
