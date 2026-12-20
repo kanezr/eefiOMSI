@@ -193,6 +193,7 @@ impl VehicleInstance {
         };
         VehicleInstance {
             pending_destination: None,
+            surface_vars: Vec::new(),
             a_trans: OmsiFrames::default(),
             particles: ParticleSet::new(ty.model.particle_systems(), std::ptr::addr_of!(host) as u64 ^ 0x9e37_79b9),
             light_fade: Vec::new(),

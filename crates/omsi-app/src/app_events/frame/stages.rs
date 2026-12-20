@@ -132,7 +132,10 @@ impl frame_stages::Stage for WindowStage {
             Weather => StageInfo { gives: &[Carry::Daylight], ..stage("weather", P::Sim, Role::Clock, &[G::Clock, G::Weather, G::World, G::Net, G::Ui, G::Perf], &[G::Clock, G::Weather, G::Traffic, G::Player, G::Gfx], Profile::Key(K::Weather)) },
             Lights => StageInfo { takes: &[Carry::Time, Carry::Daylight], ..stage("lights", P::Present, Role::Surroundings, super::surroundings::LightsCx::READS, super::surroundings::LightsCx::WRITES, Profile::Key(K::LightsAndRain)) },
             Scripted => StageInfo { takes: &[Carry::Time, Carry::Daylight], ..stage("scripted", P::Present, Role::Own, super::surroundings::ScriptedCx::READS, super::surroundings::ScriptedCx::WRITES, Profile::Key(K::Scripted)) },
-            WheelSurface => StageInfo { takes: &[], ..stage("wheel_surface", P::Sim, Role::Own, super::WheelSurfaceCx::READS, super::WheelSurfaceCx::WRITES, Profile::Key(K::WheelSurface)) },
+            WheelSurface => StageInfo {
+                takes: &[],
+                ..stage("wheel_surface", P::Sim, Role::Own, &[G::World, G::Clock], super::WheelSurfaceCx::WRITES, Profile::Key(K::WheelSurface))
+            },
             Photo => stage("photo", P::Ui, Role::Own, crate::photo::PhotoCx::READS, crate::photo::PhotoCx::WRITES, Profile::Key(K::Photo)),
             Ui => StageInfo { gives: &[Carry::VrNavDisplay], ..stage("ui", P::Ui, Role::Own, &[G::Menus, G::Player, G::Duty, G::People, G::Integrations, G::Input, G::World, G::Clock, G::Weather, G::Traffic, G::Net, G::Sound, G::View, G::Perf], &[G::Ui, G::Gfx, G::Menus], Profile::Inner) },
             Lighting => StageInfo { takes: &[Carry::Time, Carry::Daylight], gives: &[Carry::Lighting], ..stage("lighting", P::Output, Role::Own, super::present::LightingCx::READS, super::present::LightingCx::WRITES, Profile::Key(K::Lighting)) },
@@ -277,7 +280,11 @@ impl frame_stages::Host<WindowStage> for WindowFrame<'_> {
                 app.player_back_to_sim_pose(sim);
             }
             Scripted => super::surroundings::scripted(super::surroundings::ScriptedCx::of(&mut app.parts()), dt(), self.daylight.expect(NO_DAYLIGHT)),
-            WheelSurface => super::wheel_surface(super::WheelSurfaceCx::of(&mut app.parts())),
+            WheelSurface => {
+                if app.fixed_tick.view_due() {
+                    super::wheel_surface(super::WheelSurfaceCx::of(&mut app.parts()));
+                }
+            }
             Photo => crate::photo::photo(crate::photo::PhotoCx::of(&mut app.parts()), times.expect(NO_TIME).1),
             Ui => self.vr_nav_display = app.frame_ui(dt()),
             Lighting => {

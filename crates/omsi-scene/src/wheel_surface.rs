@@ -15,25 +15,37 @@ pub fn offroad_of(surface: u8) -> f32 {
 
 /// Set the bus's `Axle_SurfaceID_` variables for this frame.
 pub fn tell_scripts(w: &crate::World, v: &mut omsi_sim::VehicleInstance) {
+    const MAX_WHEELS: usize = 32;
     let Some(rb) = v.rigid.as_ref() else { return };
     let rot = v.body_rotation();
-    let found: Vec<(String, u8)> = rb
-        .wheels
-        .iter()
-        .enumerate()
-        .map(|(k, wh)| {
-            let hub = v.position + rot.transform_vector3(wh.attach).as_dvec3();
-            let contact = glam::DVec3::new(hub.x, hub.y, if wh.ground_seen { wh.ground_z } else { hub.z - wh.radius as f64 });
-            let axle = rb.wheel_axle.get(k).copied().unwrap_or(0);
-            let side = if wh.attach.x < 0.0 { "L" } else { "R" };
-            (format!("Axle_SurfaceID_{axle}_{side}"), w.surface_under(contact).unwrap_or(0))
-        })
-        .collect();
-    if !found.is_empty() {
-        v.host.offroad = found.iter().map(|(_, id)| offroad_of(*id)).sum::<f32>() / found.len() as f32;
+    let mut offroad = 0.0f32;
+    let mut count = 0usize;
+    let mut wheels = [(0usize, "R", glam::Vec3::ZERO, false, 0.0f64, 0.0f32); MAX_WHEELS];
+    let wheel_count = rb.wheels.len().min(MAX_WHEELS);
+    for (k, wh) in rb.wheels.iter().take(wheel_count).enumerate() {
+        wheels[k] = (
+            rb.wheel_axle.get(k).copied().unwrap_or(0),
+            if wh.attach.x < 0.0 { "L" } else { "R" },
+            wh.attach,
+            wh.ground_seen,
+            wh.ground_z,
+            wh.radius,
+        );
     }
-    for (name, id) in found {
-        v.set_var(&name, id as f32);
+    for &(axle, side, attach, ground_seen, ground_z, radius) in wheels.iter().take(wheel_count) {
+        let hub = v.position + rot.transform_vector3(attach).as_dvec3();
+        let contact = glam::DVec3::new(
+            hub.x,
+            hub.y,
+            if ground_seen { ground_z } else { hub.z - radius as f64 },
+        );
+        let id = w.surface_under(contact).unwrap_or(0);
+        offroad += offroad_of(id);
+        count += 1;
+        v.set_wheel_surface(axle, side, id as f32);
+    }
+    if count != 0 {
+        v.host.offroad = offroad / count as f32;
     }
 }
 

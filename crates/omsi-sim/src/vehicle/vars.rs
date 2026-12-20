@@ -80,6 +80,27 @@ impl VehicleInstance {
         }
     }
 
+    /// Set a wheel-surface variable without formatting and hashing its name every frame.
+    pub fn set_wheel_surface(&mut self, axle: usize, side: &str, v: f32) -> bool {
+        let side_index = if side.eq_ignore_ascii_case("L") { 0 } else { 1 };
+        let slot = axle * 2 + side_index;
+        while self.surface_vars.len() <= slot {
+            self.surface_vars.push(None);
+        }
+        if self.surface_vars[slot].is_none() {
+            let name = format!("Axle_SurfaceID_{axle}_{side}");
+            self.surface_vars[slot] =
+                omsi_script::compile::with_lower(&name, |k| self.var_index.get(k).copied());
+        }
+        match self.surface_vars[slot] {
+            Some(i) => {
+                self.state.vars[i as usize] = v;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Variables the engine feeds the model directly (`Dirt_Norm`, `AI`, …): OMSI's
     /// varlists rarely declare them, and an undeclared `[alphascale]` variable used to
     /// read as 1.0 - every bus wore its dirt film at full strength from the first frame.

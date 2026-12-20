@@ -4,6 +4,13 @@ Releases are started by hand from `main` as the beta `MAJOR.MINOR.PATCH`, and te
 promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the downloads are on the
 [Releases](https://github.com/kanezr/eefiOMSI/releases) page.'
 
+## eefiOMSI v0.4.2
+
+## Performance
+- **Wheel surface script updates now run once per frame, not every physics tick**: buses cache
+  `Axle_SurfaceID_*` variable slots after the first lookup and no longer allocate a result
+  vector or format variable names for every 60 Hz simulation tick.
+
 ## eefiOMSI v0.4.1
 
 ## New

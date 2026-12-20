@@ -97,6 +97,8 @@ pub struct AiFrame {
 pub struct VehicleInstance {
     /// Latest electronic destination selection waiting for the current animation.
     pub(crate) pending_destination: Option<crate::timetable_run::PendingDestination>,
+    /// Cached script slots for `Axle_SurfaceID_<axle>_<side>`; built once, then direct writes.
+    pub(crate) surface_vars: Vec<Option<omsi_script::VarId>>,
     /// `A_Trans_*` taken over OMSI's frames (see [`OmsiFrames`]).
     a_trans: OmsiFrames,
     pub ty: Arc<VehicleType>,
