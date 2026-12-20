@@ -10,6 +10,8 @@ impl PeopleSim {
     /// toll eases off by 0.2 a kilometre (`pax_tick`). OMSI's passengers did this; here
     /// they never said a word about the driving (#862, #873).
     pub fn ride_comfort(&mut self, dt: f32, bus: Option<&PlayerBusView>, buses: &[BusNow], bus_ix: &HashMap<BusId, usize>, world: &dyn World) {
+        // (and what they make of the doors kept shut, #3462)
+        self.door_complaints(dt, buses, bus_ix);
         let Some(v) = bus else { return };
         if dt <= 0.0 || self.avatar_only {
             return;

@@ -93,6 +93,7 @@ impl PeopleSim {
             desk_busy: None,
             pardons: 0,
             pardon_max: 0,
+            shut_doors: Default::default(),
             started: false,
             ped: None,
             bodies: BodyOps::default(),

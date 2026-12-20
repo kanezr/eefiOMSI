@@ -74,6 +74,7 @@ pub mod pax_stops;
 pub mod pax_tick;
 pub mod pax_task;
 pub mod runners;
+pub mod door_complaints;
 pub mod pax_driver;
 pub mod ticket_hook;
 // What the renderer has to follow, the money on the desk and what the people need of the map.
@@ -89,6 +90,8 @@ mod population_limit_tests;
 mod ticket_hook_tests;
 #[cfg(test)]
 mod bad_driving_tests;
+#[cfg(test)]
+mod door_complaints_tests;
 
 use avatar::*;
 use cabin::*;
