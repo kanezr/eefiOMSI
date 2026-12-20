@@ -6,6 +6,9 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 
 ## eefiOMSI v0.4.2
 
+## New
+- **Passengers now complain when the doors stay shut at a stop or shut on them.**
+
 ## Performance
 - **Wheel surface script updates now run once per frame, not every physics tick**: buses cache
   `Axle_SurfaceID_*` variable slots after the first lookup and no longer allocate a result
