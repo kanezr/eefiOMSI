@@ -10,6 +10,13 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 - **Wheel surface script updates now run once per frame, not every physics tick**: buses cache
   `Axle_SurfaceID_*` variable slots after the first lookup and no longer allocate a result
   vector or format variable names for every 60 Hz simulation tick.
+- **Mirror rendering now redraws only visible mirror glass**: vehicle mesh variants are checked
+  against their `[visible]` conditions, glass polygons are clipped against the view frustum,
+  and connected glass surfaces are tracked together for double-glass mirror slots.
+- **Mirror textures now resize to the glass visible on screen**: each texture tier starts at
+  the measured footprint and can grow immediately or shrink after it remains unnecessarily
+  large for 750 ms. The selected tier stays capped by `mirror_size` and is updated in place
+  without replacing the texture ID or rebinding every mirror unnecessarily.
 
 ## eefiOMSI v0.4.1
 

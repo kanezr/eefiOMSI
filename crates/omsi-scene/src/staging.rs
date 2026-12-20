@@ -75,7 +75,11 @@ impl World {
         let chrono_dirs = self.chrono_dirs();
         let mut g = self.parklist.lock();
         if !g.contains_key(&index) {
-            let filename = if index == 0 { "parklist_p.txt".to_string() } else { format!("parklist_p_{index}.txt") };
+            let filename = if index == 0 {
+                "parklist_p.txt".to_string()
+            } else {
+                format!("parklist_p_{index}.txt")
+            };
             let text = parklist_file(&self.map_dir, &chrono_dirs, &filename)
                 .and_then(|p| omsi_cfg::vfs::read(&p).ok())
                 .map(|b| omsi_cfg::decode_text(&b))
@@ -106,8 +110,20 @@ impl World {
             }
             let end = ((first + count) as usize).min(data.indices.len());
             for tri in data.indices[(first as usize).min(end)..end].chunks_exact(3) {
-                let (Some(&a), Some(&b), Some(&c)) = (data.positions.get(tri[0] as usize), data.positions.get(tri[1] as usize), data.positions.get(tri[2] as usize)) else { continue };
-                let (Some(&ua), Some(&ub), Some(&uc)) = (data.uvs.get(tri[0] as usize), data.uvs.get(tri[1] as usize), data.uvs.get(tri[2] as usize)) else { continue };
+                let (Some(&a), Some(&b), Some(&c)) = (
+                    data.positions.get(tri[0] as usize),
+                    data.positions.get(tri[1] as usize),
+                    data.positions.get(tri[2] as usize),
+                ) else {
+                    continue;
+                };
+                let (Some(&ua), Some(&ub), Some(&uc)) = (
+                    data.uvs.get(tri[0] as usize),
+                    data.uvs.get(tri[1] as usize),
+                    data.uvs.get(tri[2] as usize),
+                ) else {
+                    continue;
+                };
                 for uv in [ua, ub, uc] {
                     umin = umin.min(uv.x);
                     umax = umax.max(uv.x);
@@ -152,7 +168,106 @@ impl World {
         if g.len() <= i {
             g.resize(i + 1, None);
         }
-        g[i] = larger_glass(g[i], MirrorGlass { centre: centre / vertices.max(1.0), du, dv, uv_area });
+        g[i] = larger_glass(
+            g[i],
+            MirrorGlass {
+                centre: centre / vertices.max(1.0),
+                du,
+                dv,
+                uv_area,
+            },
+        );
+    }
+
+    /// Add the exact glass polygon and `[visible]` conditions for one vehicle mesh.
+    /// Separate components that share no triangle edge become separate candidate surfaces.
+    pub fn note_mirror_candidate(
+        &self,
+        i: usize,
+        data: &MeshData,
+        slot: usize,
+        visible_any: &[Vec<omsi_model::VisibleCond>],
+    ) {
+        let mut triangles: Vec<[glam::Vec3; 3]> = Vec::new();
+        for &(first, count, mat) in &data.ranges {
+            if mat as usize != slot {
+                continue;
+            }
+            let end = ((first + count) as usize).min(data.indices.len());
+            for tri in data.indices[(first as usize).min(end)..end].chunks_exact(3) {
+                let (Some(&a), Some(&b), Some(&c)) = (
+                    data.positions.get(tri[0] as usize),
+                    data.positions.get(tri[1] as usize),
+                    data.positions.get(tri[2] as usize),
+                ) else {
+                    continue;
+                };
+                triangles.push([a, b, c]);
+            }
+        }
+        if triangles.is_empty() {
+            return;
+        }
+        let mut remaining: Vec<bool> = vec![true; triangles.len()];
+        let mut components: Vec<Vec<glam::Vec3>> = Vec::new();
+        while let Some(start) = remaining.iter().position(|&x| x) {
+            remaining[start] = false;
+            let mut todo = vec![start];
+            let mut tris = Vec::<[glam::Vec3; 3]>::new();
+            while let Some(k) = todo.pop() {
+                tris.push(triangles[k]);
+                for j in 0..triangles.len() {
+                    if !remaining[j] {
+                        continue;
+                    }
+                    let shares = triangles[k].iter().any(|a| {
+                        triangles[j]
+                            .iter()
+                            .any(|b| (*a - *b).length_squared() < 1e-10)
+                    });
+                    if shares {
+                        remaining[j] = false;
+                        todo.push(j);
+                    }
+                }
+            }
+            let mut polygon: Vec<glam::Vec3> = Vec::new();
+            for tri in tris {
+                for p in tri {
+                    if !polygon.iter().any(|q| (*q - p).length_squared() < 1e-8) {
+                        polygon.push(p);
+                    }
+                }
+            }
+            if polygon.len() >= 3 {
+                components.push(polygon);
+            }
+        }
+
+        let mut candidates = self.mirror_candidates.lock();
+        if candidates.len() <= i {
+            candidates.resize(i + 1, Vec::new());
+        }
+        for polygon in components {
+            let centre = polygon.iter().copied().sum::<glam::Vec3>() / polygon.len() as f32;
+            let mut uv_area = 0.0f32;
+            for tri in polygon.chunks(3) {
+                if tri.len() == 3 {
+                    uv_area += tri[0].distance(tri[1]) * tri[1].distance(tri[2]) * 0.5;
+                }
+            }
+            candidates[i].push(MirrorCandidate {
+                glass: MirrorGlass {
+                    centre,
+                    du: glam::Vec3::X,
+                    dv: glam::Vec3::Y,
+                    uv_area,
+                },
+                polygon,
+                visible_any: visible_any.to_vec(),
+            });
+        }
+        drop(candidates);
     }
 
     /// Render texture of mirror `i` (created on first use, as large as the `mirror_size`
@@ -170,6 +285,86 @@ impl World {
         g[i] = Some(t);
         t
     }
+
+    /// Apply a measured dynamic tier: grow immediately, shrink only after 750 ms at or below
+    /// the new tier, and never exceed the user's `mirror_size` ceiling.
+    pub fn resize_mirror_tier(
+        &self,
+        renderer: &Renderer,
+        scene: &mut Scene,
+        i: usize,
+        wanted: u32,
+    ) {
+        let ceiling = self.settings.mirror_size().clamp(64, 2048);
+        if ceiling == 0 {
+            return;
+        }
+        let wanted = wanted.clamp(64, ceiling).next_power_of_two();
+        let mut states = self.mirror_size_states.lock();
+        if states.len() <= i {
+            states.resize(
+                i + 1,
+                MirrorSizeState {
+                    size: 0,
+                    shrink_since: None,
+                },
+            );
+        }
+        let state = &mut states[i];
+        let current = if state.size == 0 {
+            let textures = self.mirror_textures.lock();
+            textures
+                .get(i)
+                .and_then(|t| t.and_then(|id| scene.texture_size_of(id).map(|s| s.0)))
+                .unwrap_or(ceiling)
+        } else {
+            state.size
+        };
+        if wanted > current {
+            state.size = wanted;
+            state.shrink_since = None;
+        } else if wanted < current {
+            let now = std::time::Instant::now();
+            if state
+                .shrink_since
+                .is_none_or(|since| now.duration_since(since).as_secs_f32() >= 0.75)
+            {
+                if state.shrink_since.is_some() {
+                    state.size = wanted;
+                    state.shrink_since = None;
+                } else {
+                    state.shrink_since = Some(now);
+                }
+            }
+        } else {
+            state.shrink_since = None;
+        }
+        let size = state.size.max(current.min(ceiling));
+        let final_size = if wanted < current && state.shrink_since.is_none() {
+            state.size
+        } else if wanted > current {
+            wanted
+        } else {
+            current
+        };
+        drop(states);
+        if let Some(id) = self.mirror_textures.lock().get(i).copied().flatten() {
+            if scene
+                .texture_size_of(id)
+                .is_some_and(|(w, _)| w != final_size)
+            {
+                renderer.resize_render_texture(scene, id, final_size, final_size);
+            }
+        } else {
+            let id = renderer.add_render_texture(scene, final_size, final_size);
+            let mut textures = self.mirror_textures.lock();
+            if textures.len() <= i {
+                textures.resize(i + 1, None);
+            }
+            textures[i] = Some(id);
+        }
+        let _ = size;
+    }
 }
 
 /// Where the glass that shows a mirror's picture is and how the picture lies on it, in the
@@ -182,6 +377,21 @@ pub struct MirrorGlass {
     pub dv: glam::Vec3,
     /// How much of the picture the mesh uses.
     pub uv_area: f32,
+}
+
+/// One glass surface that can show a mirror picture.  `visible_any` is the mesh's
+/// `[visible]` conditions, evaluated against the vehicle's variables every frame.
+#[derive(Clone, Debug)]
+pub struct MirrorCandidate {
+    pub glass: MirrorGlass,
+    pub polygon: Vec<glam::Vec3>,
+    pub visible_any: Vec<Vec<omsi_model::VisibleCond>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MirrorSizeState {
+    pub size: u32,
+    pub shrink_since: Option<std::time::Instant>,
 }
 
 /// Of two meshes that show one mirror's picture, the glass: the one that uses more of it
@@ -202,7 +412,10 @@ pub(super) fn mirror_index(name: &str) -> Option<usize> {
 /// pixel): the surface is all its own light. A flipdot panel carries the same `\S:n` mask,
 /// but its light map is a picture of the lamps over it (`vmatrix_leer_LM.bmp`).
 pub(super) fn is_white_lightmap(rgba: &[u8]) -> bool {
-    !rgba.is_empty() && rgba.chunks_exact(4).all(|p| p[0] >= 242 && p[1] >= 242 && p[2] >= 242)
+    !rgba.is_empty()
+        && rgba
+            .chunks_exact(4)
+            .all(|p| p[0] >= 242 && p[1] >= 242 && p[2] >= 242)
 }
 
 /// A texel is solid from here on (0.90 of full): the parked Hong Kong buses' paint is
@@ -235,7 +448,10 @@ pub(super) enum BlendFade {
 /// come straight over it and eat its picture (the parked Hong Kong buses). Alpha-tested, the
 /// solid part of the object writes depth and the cut-away part is discarded, which is the
 /// picture Omsi.exe shows.
-pub(super) fn blend_alpha(alpha: omsi_render::AlphaMode, fade: Option<BlendFade>) -> omsi_render::AlphaMode {
+pub(super) fn blend_alpha(
+    alpha: omsi_render::AlphaMode,
+    fade: Option<BlendFade>,
+) -> omsi_render::AlphaMode {
     use omsi_render::AlphaMode;
     match (alpha, fade) {
         (AlphaMode::Blend, Some(BlendFade::Solid)) => AlphaMode::Opaque,
@@ -253,7 +469,8 @@ pub(super) fn blend_alpha(alpha: omsi_render::AlphaMode, fade: Option<BlendFade>
 /// buses (`Sceneryobjects\M3 Obj\Citybus\5xx.sco` and its kin) showed as a bus with its
 /// picture eaten away by the scenery round it.
 pub(super) fn picture_blend_fade(path: &Path) -> BlendFade {
-    static MEMO: std::sync::OnceLock<Mutex<HashMap<PathBuf, BlendFade>>> = std::sync::OnceLock::new();
+    static MEMO: std::sync::OnceLock<Mutex<HashMap<PathBuf, BlendFade>>> =
+        std::sync::OnceLock::new();
     let memo = MEMO.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(v) = memo.lock().get(path) {
         return *v;
@@ -298,7 +515,9 @@ pub(super) fn lightmap_is_white(name: &str, dirs: &[&Path]) -> Option<bool> {
     if let Some(w) = cache.lock().get(&path) {
         return Some(*w);
     }
-    let w = omsi_texture::decode_file(&path).ok().map(|i| is_white_lightmap(&i.rgba))?;
+    let w = omsi_texture::decode_file(&path)
+        .ok()
+        .map(|i| is_white_lightmap(&i.rgba))?;
     cache.lock().insert(path, w);
     Some(w)
 }
@@ -479,10 +698,19 @@ pub struct LampSlots {
 
 impl LampSlots {
     /// The `[alphascale]` and `[matl_lightmap]` variables of a mesh's material slots.
-    pub fn of_mesh(o3d_mats: &[omsi_o3d::Material], overrides: &[MaterialDef], count: usize) -> LampSlots {
-        let mut l = LampSlots { count, ..Default::default() };
+    pub fn of_mesh(
+        o3d_mats: &[omsi_o3d::Material],
+        overrides: &[MaterialDef],
+        count: usize,
+    ) -> LampSlots {
+        let mut l = LampSlots {
+            count,
+            ..Default::default()
+        };
         for o in overrides.iter().filter(|o| !o.item) {
-            let Some(slot) = omsi_sim::vehicle::override_slot(o3d_mats, o) else { continue };
+            let Some(slot) = omsi_sim::vehicle::override_slot(o3d_mats, o) else {
+                continue;
+            };
             if let Some(v) = o.alphascale.as_ref().filter(|v| !v.trim().is_empty()) {
                 l.alpha.push((slot, v.trim().to_string()));
             }
@@ -510,7 +738,10 @@ impl LampSlots {
             }
         }
         for (slot, v) in &self.light {
-            if let (Some(l), Some(x)) = (light.get_mut(*slot), (!v.is_empty()).then(|| value(v)).flatten()) {
+            if let (Some(l), Some(x)) = (
+                light.get_mut(*slot),
+                (!v.is_empty()).then(|| value(v)).flatten(),
+            ) {
                 *l = if x >= 0.5 { 1.0 } else { 0.0 };
             }
         }
@@ -744,11 +975,23 @@ pub(super) const SPLINE_OVERHEAD: f32 = 2.0;
 /// Parkinglot\Parkbox(bus).sco`) lie 5 mm over a road at 10 cm. The roads here are pulled
 /// towards the eye by their depth bias instead, and an object lying that close over one
 /// went under it: a depot's parking bays were all gone (#1009).
-pub(super) fn paint_at_foot(sco: &SceneryObject, meshes: &[(MeshData, Vec<omsi_o3d::Material>, Vec<MaterialDef>)]) -> bool {
-    if sco.render_type.is_ground_layer() || sco.surface || meshes.is_empty() || meshes.iter().any(|(m, _, _)| m.positions.is_empty()) {
+pub(super) fn paint_at_foot(
+    sco: &SceneryObject,
+    meshes: &[(MeshData, Vec<omsi_o3d::Material>, Vec<MaterialDef>)],
+) -> bool {
+    if sco.render_type.is_ground_layer()
+        || sco.surface
+        || meshes.is_empty()
+        || meshes.iter().any(|(m, _, _)| m.positions.is_empty())
+    {
         return false;
     }
-    let (lo, hi) = meshes.iter().flat_map(|(m, _, _)| m.positions.iter()).fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
+    let (lo, hi) = meshes
+        .iter()
+        .flat_map(|(m, _, _)| m.positions.iter())
+        .fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+            (lo.min(p.z), hi.max(p.z))
+        });
     lo >= -0.05 && hi <= 0.25 && hi - lo <= 0.05
 }
 
@@ -756,16 +999,18 @@ pub(super) fn spline_paint_slots(def: &omsi_scenery::sli::Spline) -> Vec<usize> 
     // Painted profiles compose after the roads commit depth, like plain-object
     // paint. A stripe can share a spline with asphalt: classifying the whole
     // cross-section left those edge lines in the camera-dependent blend sort.
-    if !def.paths.is_empty() || !def.rail_enh.is_empty() || !def.third_rail.is_empty()
-    {
+    if !def.paths.is_empty() || !def.rail_enh.is_empty() || !def.third_rail.is_empty() {
         return Vec::new();
     }
     // (a blended strip, or a cut-out one - the dashes of a centre line are often an
     // alpha-tested texture - lying on the road itself: not the top of a kerb)
     let painted = |p: &omsi_scenery::sli::SplineProfile| {
         let alpha = def.textures.get(p.texture).map_or(0, |t| t.alpha);
-        if p.points.len() < 2 || !(alpha == 1 || alpha == 2)
-            || p.points.iter().any(|q| !q.x.is_finite() || !q.z.is_finite())
+        if p.points.len() < 2
+            || !(alpha == 1 || alpha == 2)
+            || p.points
+                .iter()
+                .any(|q| !q.x.is_finite() || !q.z.is_finite())
         {
             return false;
         }
@@ -780,7 +1025,11 @@ pub(super) fn spline_paint_slots(def: &omsi_scenery::sli::Spline) -> Vec<usize> 
     for p in &def.profiles {
         // Never move asphalt that happens to use the stripe's material too.
         if !slots.contains(&p.texture)
-            && def.profiles.iter().filter(|q| q.texture == p.texture).all(&painted)
+            && def
+                .profiles
+                .iter()
+                .filter(|q| q.texture == p.texture)
+                .all(&painted)
         {
             slots.push(p.texture);
         }
@@ -797,25 +1046,43 @@ pub(super) fn spline_render_phase(def: &omsi_scenery::sli::Spline) -> RenderPhas
     }
 }
 
-pub(super) fn split_spline_paint(src: &MeshData, def: &omsi_scenery::sli::Spline) -> (MeshData, MeshData) {
+pub(super) fn split_spline_paint(
+    src: &MeshData,
+    def: &omsi_scenery::sli::Spline,
+) -> (MeshData, MeshData) {
     let slots = spline_paint_slots(def);
-    if slots.is_empty() { return (src.clone(), MeshData::default()); }
+    if slots.is_empty() {
+        return (src.clone(), MeshData::default());
+    }
     let part = |paint| {
-        let mut out = MeshData { one_sided: src.one_sided, ..Default::default() };
+        let mut out = MeshData {
+            one_sided: src.one_sided,
+            ..Default::default()
+        };
         let mut vertices = HashMap::new();
         for &(start, count, slot) in &src.ranges {
-            if slots.contains(&(slot as usize)) != paint { continue; }
+            if slots.contains(&(slot as usize)) != paint {
+                continue;
+            }
             let first = out.indices.len() as u32;
             for &k in &src.indices[start as usize..(start + count) as usize] {
                 let v = *vertices.entry(k).or_insert_with(|| {
                     out.positions.push(src.positions[k as usize]);
-                    out.normals.push(src.normals.get(k as usize).copied().unwrap_or(glam::Vec3::Z));
-                    out.uvs.push(src.uvs.get(k as usize).copied().unwrap_or(glam::Vec2::ZERO));
+                    out.normals.push(
+                        src.normals
+                            .get(k as usize)
+                            .copied()
+                            .unwrap_or(glam::Vec3::Z),
+                    );
+                    out.uvs
+                        .push(src.uvs.get(k as usize).copied().unwrap_or(glam::Vec2::ZERO));
                     out.positions.len() as u32 - 1
                 });
                 out.indices.push(v);
             }
-            if count > 0 { out.ranges.push((first, count, slot)); }
+            if count > 0 {
+                out.ranges.push((first, count, slot));
+            }
         }
         out
     };
@@ -837,12 +1104,20 @@ pub(super) fn scenery_render_phase(kind: omsi_scenery::sco::RenderType) -> Rende
 
 /// Does every profile of the spline hang `SPLINE_OVERHEAD` or more over its line?
 pub(super) fn overhead_only(def: &omsi_scenery::sli::Spline) -> bool {
-    !def.profiles.is_empty() && def.profiles.iter().all(|p| !p.points.is_empty() && p.points.iter().all(|q| q.z >= SPLINE_OVERHEAD))
+    !def.profiles.is_empty()
+        && def
+            .profiles
+            .iter()
+            .all(|p| !p.points.is_empty() && p.points.iter().all(|q| q.z >= SPLINE_OVERHEAD))
 }
 
 /// Where parking list `filename` is read from: the newest of the active chrono folders
 /// that has it, else the map's folder (see `World::parked_car_types`).
-pub(super) fn parklist_file(map_dir: &Path, chrono_dirs: &[PathBuf], filename: &str) -> Option<PathBuf> {
+pub(super) fn parklist_file(
+    map_dir: &Path,
+    chrono_dirs: &[PathBuf],
+    filename: &str,
+) -> Option<PathBuf> {
     chrono_dirs
         .iter()
         .rev()
@@ -856,7 +1131,10 @@ pub(super) fn parklist_file(map_dir: &Path, chrono_dirs: &[PathBuf], filename: &
 /// sub_79c8b8 - `StrToInt`, 0 when that fails or there is none). 0 is `parklist_p.txt`,
 /// n is `parklist_p_n.txt`.
 pub(super) fn parklist_index(strings: &[String]) -> usize {
-    strings.first().and_then(|s| s.trim().parse::<usize>().ok()).unwrap_or(0)
+    strings
+        .first()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0)
 }
 
 /// A tile read and tessellated, its objects typed but not yet standing on the ground. Kept
@@ -1156,7 +1434,8 @@ pub(super) struct TypeGpu {
     pub(super) variants: Vec<(usize, usize, MaterialId, MaterialId, String)>,
     /// Dynamic texture overrides, made only for combinations that placed scripts use.
     /// Rows align with LOD 0 meshes and material slots; each entry holds (base, item).
-    pub(super) dynamic_texture_variants: HashMap<Vec<usize>, Arc<Vec<Vec<Option<(MaterialId, MaterialId)>>>>>,
+    pub(super) dynamic_texture_variants:
+        HashMap<Vec<usize>, Arc<Vec<Vec<Option<(MaterialId, MaterialId)>>>>>,
     /// Lower LODs: (min size, max size, meshes).
     pub(super) lods: Vec<(f32, f32, Vec<(MeshId, Vec<MaterialId>)>)>,
     pub(super) materials: Vec<MaterialId>,
