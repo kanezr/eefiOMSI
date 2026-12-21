@@ -4,6 +4,9 @@ Releases are started by hand from `main` as the beta `MAJOR.MINOR.PATCH`, and te
 promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the downloads are on the
 [Releases](https://github.com/kanezr/eefiOMSI/releases) page.'
 
+## eefiOMSI v0.4.3.1
+- Reverted improved physics back to v0.3.0 improved physics due to many issues on the new improved physics.
+
 ## eefiOMSI v0.4.3
 
 ## Performance
