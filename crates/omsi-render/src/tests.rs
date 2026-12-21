@@ -834,7 +834,7 @@ fn terrain_paint_fast_path_preserves_composition() {
             far: 100.0,
         };
         // Compare identical scene data through the specialized and original no-write
-        // pipelines, including water's opacity and wet-ground reflection coverage.
+        // pipelines, in Enhanced, Vanilla and Vanilla+, including water and wet-ground reflections.
         for (wetness, water) in [(0.0, false), (1.0, false), (1.0, true)] {
             if water {
                 for &mat in &paint_materials {
@@ -845,49 +845,90 @@ fn terrain_paint_fast_path_preserves_composition() {
                         bytemuck::bytes_of(&scene.materials[mat].uniform),
                     );
                 }
+            } else {
+                for &mat in &paint_materials {
+                    scene.materials[mat].uniform.ambient[3] = 1.0;
+                    renderer.queue.write_buffer(
+                        &scene.materials[mat].buf,
+                        0,
+                        bytemuck::bytes_of(&scene.materials[mat].uniform),
+                    );
+                }
             }
-            let lighting = Lighting {
-                enhanced: true,
-                shadows: false,
-                fog_density: 0.0,
-                wetness,
-                ..Default::default()
-            };
-            let actual = renderer
-                .render_to_image(&mut scene, 64, 64, &camera, &lighting)
-                .unwrap();
-            let pp = renderer.hdr_pass.as_mut().unwrap();
-            let mut saved = Vec::new();
-            for variant in 0..4 {
-                let original = pp.pipelines[PIPE_BLEND_NO_WRITE as usize * 4 + variant].clone();
-                saved.push(std::mem::replace(
-                    &mut pp.pipelines[PIPE_TERRAIN_PAINT as usize * 4 + variant],
-                    original,
-                ));
-            }
-            let expected = renderer
-                .render_to_image(&mut scene, 64, 64, &camera, &lighting)
-                .unwrap();
-            for (variant, pipeline) in saved.into_iter().enumerate() {
-                renderer.hdr_pass.as_mut().unwrap().pipelines
-                    [PIPE_TERRAIN_PAINT as usize * 4 + variant] = pipeline;
-            }
-            let delta = actual
-                .iter()
-                .zip(&expected)
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap();
-            assert!(
-                delta <= 2,
-                "paint composition changed by {delta}: MSAA {msaa}, wet {wetness}, water {water}"
-            );
-            let centre = &actual[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 3];
-            if debug_view() <= 0.5 {
-                assert!(
-                    centre[2] > centre[0] + 30 && centre[2] > centre[1] + 30,
-                    "paint hid the road: {centre:?}"
-                );
+            for (picture, enhanced, classic) in [
+                ("enhanced", true, false),
+                ("vanilla", false, true),
+                ("vanilla+", false, false),
+            ] {
+                let lighting = Lighting {
+                    enhanced,
+                    classic,
+                    shadows: false,
+                    fog_density: 0.0,
+                    wetness,
+                    ..Default::default()
+                };
+                let actual = renderer
+                    .render_to_image(&mut scene, 64, 64, &camera, &lighting)
+                    .unwrap();
+                let targets: &[u8] = if enhanced {
+                    &[0]
+                } else if renderer.reflection_pass.is_some() {
+                    &[1, 2]
+                } else {
+                    &[1]
+                };
+                fn pass(renderer: &mut Renderer, target: u8) -> &mut PassPipelines {
+                    match target {
+                        0 => renderer.hdr_pass.as_mut().unwrap(),
+                        2 => renderer.reflection_pass.as_mut().unwrap(),
+                        _ => &mut renderer.pass,
+                    }
+                }
+                for &target in targets {
+                    let mut saved = Vec::new();
+                    {
+                        let pp = pass(&mut renderer, target);
+                        for variant in 0..4 {
+                            let original =
+                                pp.pipelines[PIPE_BLEND_NO_WRITE as usize * 4 + variant].clone();
+                            saved.push((
+                                PIPE_TERRAIN_PAINT as usize * 4 + variant,
+                                std::mem::replace(
+                                    &mut pp.pipelines
+                                        [PIPE_TERRAIN_PAINT as usize * 4 + variant],
+                                    original,
+                                ),
+                            ));
+                        }
+                    }
+                    let expected = renderer
+                        .render_to_image(&mut scene, 64, 64, &camera, &lighting)
+                        .unwrap();
+                    {
+                        let pp = pass(&mut renderer, target);
+                        for (slot, pipeline) in saved {
+                            pp.pipelines[slot] = pipeline;
+                        }
+                    }
+                    let delta = actual
+                        .iter()
+                        .zip(&expected)
+                        .map(|(a, b)| a.abs_diff(*b))
+                        .max()
+                        .unwrap();
+                    assert!(
+                        delta <= 2,
+                        "paint composition changed by {delta}: {picture}, pass {target}, MSAA {msaa}, wet {wetness}, water {water}"
+                    );
+                }
+                let centre = &actual[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 3];
+                if debug_view() <= 0.5 {
+                    assert!(
+                        centre[2] > centre[0] + 30 && centre[2] > centre[1] + 30,
+                        "{picture}: paint hid the road: {centre:?}"
+                    );
+                }
             }
         }
     }

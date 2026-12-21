@@ -2,6 +2,25 @@
 
 use crate::*;
 
+fn surface_present_mode(backend: wgpu::Backend, vendor: u32, vsync: bool) -> wgpu::PresentMode {
+    if backend == wgpu::Backend::Vulkan && vendor == 0x1002 {
+        if vsync {
+            wgpu::PresentMode::Fifo
+        } else {
+            wgpu::PresentMode::Immediate
+        }
+    } else if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    }
+}
+
+fn desired_present_mode(device: &wgpu::Device, vsync: bool) -> wgpu::PresentMode {
+    let info = device.adapter_info();
+    surface_present_mode(info.backend, info.vendor, vsync)
+}
+
 /// Helper for windowed rendering.
 pub struct SurfaceState<'w> {
     /// (let go of in `drop`, unless the device was lost - see there)
@@ -56,11 +75,7 @@ impl<'w> SurfaceState<'w> {
             format: encode.as_ref().map_or(renderer.format(), |e| e.window_format()),
             width: width.max(1),
             height: height.max(1),
-            present_mode: if vsync {
-                wgpu::PresentMode::AutoVsync
-            } else {
-                wgpu::PresentMode::AutoNoVsync
-            },
+            present_mode: desired_present_mode(&renderer.device, vsync),
             // (two frames in flight keep the graphics chip busy while the next frame is
             // recorded: with one, the whole loop serialized behind the vsync'd drawable -
             // on Apple silicon a frame cost GPU + CPU instead of the larger of the two,
@@ -86,7 +101,7 @@ impl<'w> SurfaceState<'w> {
             format,
             width: width.max(1),
             height: height.max(1),
-            present_mode: if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync },
+            present_mode: desired_present_mode(device, vsync),
             // (two frames in flight: see `new_with`)
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
@@ -130,8 +145,12 @@ impl<'w> SurfaceState<'w> {
     }
 
     pub fn resize(&mut self, renderer: &Renderer, width: u32, height: u32) {
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
+        let (width, height) = (width.max(1), height.max(1));
+        if self.config.width == width && self.config.height == height {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
         // (not after a lost device: see `drop`)
         if renderer.device_lost().is_some() {
             return;
@@ -141,20 +160,48 @@ impl<'w> SurfaceState<'w> {
 
     /// [`Self::resize`] while the renderer is still being built (see [`Self::early`]).
     pub fn resize_on(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
+        let (width, height) = (width.max(1), height.max(1));
+        if self.config.width == width && self.config.height == height {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
         self.surface.configure(device, &self.config);
     }
 
     pub fn set_vsync(&mut self, renderer: &Renderer, enabled: bool) {
-        let mode = if enabled { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
+        let mode = desired_present_mode(&renderer.device, enabled);
         if self.config.present_mode == mode || renderer.device_lost().is_some() {
             return;
         }
         self.config.present_mode = mode;
-        // (two frames in flight: see `new_with`)
         self.config.desired_maximum_frame_latency = 2;
         self.surface.configure(&renderer.device, &self.config);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amd_vulkan_uses_explicit_present_modes() {
+        assert_eq!(
+            surface_present_mode(wgpu::Backend::Vulkan, 0x1002, true),
+            wgpu::PresentMode::Fifo
+        );
+        assert_eq!(
+            surface_present_mode(wgpu::Backend::Vulkan, 0x1002, false),
+            wgpu::PresentMode::Immediate
+        );
+        assert_eq!(
+            surface_present_mode(wgpu::Backend::Vulkan, 0x10de, true),
+            wgpu::PresentMode::AutoVsync
+        );
+        assert_eq!(
+            surface_present_mode(wgpu::Backend::Dx12, 0x1002, false),
+            wgpu::PresentMode::AutoNoVsync
+        );
     }
 }
 

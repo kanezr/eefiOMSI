@@ -180,7 +180,8 @@ impl SceneBase {
             cull,
             if surface { self.bias } else { 0 },
             kind == PIPE_ALPHA_TEST,
-            kind == PIPE_TERRAIN_PAINT && fs == "fs_enhanced",
+            kind == PIPE_TERRAIN_PAINT
+                && matches!(fs, "fs_enhanced" | "fs_main" | "fs_vanilla_reflections"),
             samples,
         )
     }

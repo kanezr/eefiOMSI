@@ -44,6 +44,20 @@ fn shade_vanilla(in: FsIn, puddle_weight: ptr<function, f32>, eye: vec3<f32>) ->
         let near = 1.0 - smoothstep(5.0, 15.0, distance(in.world, camera.cam_pos.xyz));
         return vec4<f32>(min(d.rgb, vec3<f32>(1.5)), d.a * near);
     }
+    // The tile mesh is painted by a sparse brush mask. Check coverage before the
+    // diffuse/detail texture reads, unless this is water or a pane film.
+    let buv = tex_address(in.uv - in.params.zw);
+    if (TERRAIN_PAINT
+        && material.params.x > 1.5
+        && material.params.z > 0.5
+        && material.params.w > 0.5
+        && material.ambient.w <= 1.5
+        && material.emissive.w <= 0.5) {
+        let coverage = smoothstep(0.32, 0.68, sample_transmap(buv).a);
+        if (coverage * material.color.a == 0.0) {
+            discard;
+        }
+    }
     var duv = tex_address(in.uv);
     if (material.extra.x > 0.5) {
         // terrain: uv is tile space; the ground texture repeats extra.z times per tile
@@ -56,7 +70,6 @@ fn shade_vanilla(in: FsIn, puddle_weight: ptr<function, f32>, eye: vec3<f32>) ->
     // The texture coordinates without the [texcoordtransX/Y] offset: in Omsi.exe's
     // fixed-function pipeline the texture transform is the diffuse stage's alone, the
     // transmap, night map and light map stay in place under a scrolling roller blind.
-    let buv = tex_address(in.uv - in.params.zw);
     if (material.extra.x > 0.5 && material.extra.y > 0.0) {
         // the ground texture's detail texture, repeated finer than the texture itself and
         // modulated over it as the original's terrain pass does. The stock detail maps are
@@ -368,6 +381,17 @@ fn shade_vanilla(in: FsIn, puddle_weight: ptr<function, f32>, eye: vec3<f32>) ->
     }
     if (!is_snow_pane()) {
         a = a * clamp(film_water, 0.0, 1.0);
+    }
+    if (TERRAIN_PAINT
+        && material.ambient.w <= 1.5
+        && material.emissive.w <= 0.5) {
+        var paint_alpha = tex.a * material.color.a;
+        if (mode < 0.5) {
+            paint_alpha = 1.0;
+        }
+        if (paint_alpha == 0.0) {
+            discard;
+        }
     }
     return vec4<f32>(rgb, a);
 }

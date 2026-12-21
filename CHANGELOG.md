@@ -4,6 +4,19 @@ Releases are started by hand from `main` as the beta `MAJOR.MINOR.PATCH`, and te
 promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the downloads are on the
 [Releases](https://github.com/kanezr/eefiOMSI/releases) page.'
 
+## eefiOMSI v0.4.3
+
+## Performance
+- **Empty painted-road fragments are discarded in every graphics mode**: Vanilla, Vanilla+,
+  and Enhanced now check the terrain brush mask before diffuse/detail sampling and discard
+  zero-alpha paint fragments before lighting. Sparse tile-paint meshes spend less work where
+  the brush is empty, while water and pane-film effects keep their existing behavior.
+
+## Fixes
+- **AMD Vulkan fullscreen FPS drops and lag spikes**: explicit `Fifo` for VSync and
+  `Immediate` without VSync replace the driver-chosen `AutoVsync`/`AutoNoVsync` modes on
+  older AMD GPUs. Identical resize dimensions no longer reconfigure the swapchain repeatedly.
+
 ## eefiOMSI v0.4.2
 
 ## New
