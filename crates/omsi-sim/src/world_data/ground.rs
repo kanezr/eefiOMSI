@@ -438,12 +438,9 @@ impl crate::rigid::Ground for LiveGround {
             let kind = surface.as_ref()
                 .map(|s| s.surface_kind_under_with_ground_paint(lx, ly, z as f32, terrain_z, use_ground_paint))
                 .unwrap_or(omsi_geometry::SurfaceKind::Unknown);
-            let roughness = surface.as_ref()
-                .map(|s| s.drive.surface_roughness_at(lx, ly, z as f32))
-                .unwrap_or(0.0);
             let wet = world.wet_road_at(x, y, wetness);
             let water = puddle_water_at(x, y, wet);
-            GroundSample { kind, puddle: water.puddle, depth: water.depth, wet: water.wet, roughness }
+            GroundSample { kind, puddle: water.puddle, depth: water.depth, wet: water.wet }
         })
     }
 }

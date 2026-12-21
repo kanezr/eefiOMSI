@@ -82,26 +82,18 @@ impl App {
         let driving = self.player.as_ref().filter(|_| matches!(self.view.as_str(), "driver" | "outside" | "pax") && !self.paused);
         let kmh = driving.map(|p| p.vehicle.physics.velocity_kmh()).unwrap_or(0.0);
         let wheel_bump = ctl.wheel_bump(driving.and_then(|p| p.vehicle.rigid.as_ref()), kmh, dt);
-        let road_roughness = driving
-            .and_then(|p| p.vehicle.rigid.as_ref())
-            .map(|r| r.wheels.iter().map(|w| w.surface_roughness.abs()).fold(0.0f32, f32::max))
-            .unwrap_or(0.0);
-        let script_vib = driving.and_then(|p| p.vehicle.var("FF_Vib_Amp")).unwrap_or(0.0);
-        let surface_rattle = (road_roughness / 0.02).clamp(0.0, 1.0)
-            * (kmh.abs() / 30.0).clamp(0.0, 1.0)
-            * 0.55;
         ctl.feedback(crate::controllers::FfInput {
             on: driving.is_some(),
             kmh,
             lateral_accel: driving.and_then(|p| p.vehicle.rigid.as_ref()).map(|r| r.accel_body.x).unwrap_or(0.0),
             wheel_bump,
             wheel_bump_age: 0.0,
-            vib_amp: script_vib.max(surface_rattle),
-            vib_period: if surface_rattle > script_vib { 8.0 } else { driving.and_then(|p| p.vehicle.var("FF_Vib_Period")).unwrap_or(0.0) },
+            vib_amp: driving.and_then(|p| p.vehicle.var("FF_Vib_Amp")).unwrap_or(0.0),
+            vib_period: driving.and_then(|p| p.vehicle.var("FF_Vib_Period")).unwrap_or(0.0),
             // what the bus is standing on and running on: the road's own grain
             // (`StreetCond`: 0 dry, 1 wet, 2 snow) and the engine
             street_cond: driving.map(|p| p.vehicle.host.street_cond).unwrap_or(0.0),
-            road_roughness,
+            road_roughness: 0.0,
             engine_rpm: driving.and_then(|p| omsi_sim::startup::engine_rpm(&p.vehicle)).unwrap_or(0.0),
             engine_load: driving.map(|p| p.vehicle.physics.controls.throttle.clamp(0.0, 1.0)).unwrap_or(0.0),
             micro: 0.0,

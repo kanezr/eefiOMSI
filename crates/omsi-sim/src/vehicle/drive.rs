@@ -51,7 +51,7 @@ impl VehicleInstance {
             .get(axle)
             .and_then(|a| a[side])
             .map(|i| self.state.vars[i as usize])
-            .unwrap_or(crate::rigid::EXPERIMENTAL_PHYSICS_CONFIG.default_spring_factor)
+            .unwrap_or(1.0)
     }
 
     /// Set the forward speed (m/s), for tests that need a run-up without the road.
@@ -64,7 +64,7 @@ impl VehicleInstance {
 
     pub(super) fn step_physics(&mut self, dt: f32) {
         let c = self.physics.controls;
-        let script_throttle = self.rigid.as_mut().map_or(c.throttle, |rb| rb.filter_script_throttle(c.throttle, dt));
+        let script_throttle = c.throttle;
         self.put(self.v_throttle, script_throttle);
         self.put(self.v_brake, c.brake);
         self.put(self.v_clutch, c.clutch);
@@ -405,11 +405,7 @@ impl VehicleInstance {
             // one session for the whole step: the tyres ask for a few hundred points close
             // together, and it looks the tiles under them up once
             let session = self.contact.as_ref().map(|c| c.session());
-            let surface_session = if rb.bouncy_suspension {
-                self.contact.as_ref().map(|c| c.surface_session(self.host.road_wetness))
-            } else {
-                None
-            };
+            let surface_session: Option<Box<dyn Fn(f64, f64, f64) -> crate::rigid::GroundSample>> = None;
             let probe: &dyn Fn(f64, f64, f64) -> crate::rigid::GroundProbe =
                 match (&session, &self.ground) {
                     (Some(s), _) => s.as_ref(),

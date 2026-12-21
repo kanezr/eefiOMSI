@@ -1074,32 +1074,6 @@ impl Player {
             }
             ss.set_muffled(inside);
             ss.set_listener_vehicle(listener_follows_bus);
-            let (kind, roughness) = self.vehicle.rigid.as_ref()
-                .map(|rb| {
-                    let roughness = rb.wheels.iter().map(|w| w.surface_roughness.abs()).fold(0.0f32, f32::max);
-                    let kind = rb.wheels.iter()
-                        .map(|w| w.surface_kind)
-                        .find(|k| *k != omsi_geometry::SurfaceKind::Unknown)
-                        .unwrap_or(omsi_geometry::SurfaceKind::Unknown);
-                    (match kind {
-                        omsi_geometry::SurfaceKind::Asphalt => 0,
-                        omsi_geometry::SurfaceKind::Concrete => 1,
-                        omsi_geometry::SurfaceKind::Paving => 2,
-                        omsi_geometry::SurfaceKind::Kerb => 3,
-                        omsi_geometry::SurfaceKind::SoftGround => 4,
-                        omsi_geometry::SurfaceKind::Snow => 5,
-                        omsi_geometry::SurfaceKind::Unknown => 6,
-                    }, roughness)
-                })
-                .unwrap_or((6, 0.0));
-            ss.update_road(
-                a,
-                self.vehicle.physics.velocity_kmh(),
-                kind,
-                roughness,
-                self.vehicle.host.street_cond,
-                inside,
-            );
             // how open the bus is to the outside (doors, driver's window) for every outside
             // sound heard in it - this bus's own and the traffic's: Omsi.exe reads the
             // player's bus's `Snd_OutsideVol` whatever the camera does (0 when no script
